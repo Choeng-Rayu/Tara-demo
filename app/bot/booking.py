@@ -841,11 +841,26 @@ def _contact_prompt(session: BookingSession) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _is_non_private_or_staff_chat(context: ContextTypes.DEFAULT_TYPE, chat: Any | None) -> bool:
+    if chat is None:
+        return False
+    chat_type = str(getattr(chat, "type", "") or "").lower()
+    if chat_type in {"group", "supergroup", "channel"}:
+        return True
+    staff_chat_id = str(
+        getattr(_bot_data(context).get("settings"), "booking_staff_chat_id", "") or ""
+    ).strip()
+    chat_id = getattr(chat, "id", None)
+    return bool(staff_chat_id) and chat_id is not None and str(chat_id) == staff_chat_id
+
+
 async def start_booking_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
     if message is None or user is None or chat is None:
+        return
+    if _is_non_private_or_staff_chat(context, chat):
         return
 
     session = BookingSession(user_id=user.id, chat_id=chat.id)
@@ -867,6 +882,8 @@ async def cancel_booking_command(update: Update, context: ContextTypes.DEFAULT_T
     user = update.effective_user
     chat = update.effective_chat
     if message is None or user is None or chat is None:
+        return
+    if _is_non_private_or_staff_chat(context, chat):
         return
     clear_booking_session(_bot_data(context), user.id, chat.id)
     await message.reply_text(

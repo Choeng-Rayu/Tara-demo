@@ -240,6 +240,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     message = update.effective_message
     if message is None:
         return
+    if _should_ignore_chat(context, update.effective_chat, message):
+        return
 
     logo_path = Path(__file__).resolve().parent / "assets" / "logo.png"
     if logo_path.is_file():
@@ -260,6 +262,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_message is None:
         return
+    if _should_ignore_chat(context, update.effective_chat, update.effective_message):
+        return
     await update.effective_message.reply_text(HELP_TEXT)
 
 
@@ -268,6 +272,8 @@ async def new_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     user = update.effective_user
     chat = update.effective_chat
     if message is None or user is None or chat is None:
+        return
+    if _should_ignore_chat(context, chat, message):
         return
 
     rag_service = context.application.bot_data["rag_service"]

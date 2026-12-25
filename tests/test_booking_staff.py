@@ -14,13 +14,16 @@ from telegram.ext import filters
 from app.bot.booking import (
     BookingSession,
     _confirm_booking,
+    _is_non_private_or_staff_chat,
     _notify_staff_group,
+    cancel_booking_command,
     extra_guest_note,
     format_selection_label,
     handle_staff_callback,
     render_staff_notification_html,
     render_summary_html,
     staff_action_keyboard,
+    start_booking_command,
 )
 from app.bot.handlers import (
     HOTEL_EMAIL,
@@ -31,7 +34,10 @@ from app.bot.handlers import (
     handle_non_text,
     handle_text,
     handle_voice,
+    help_command,
+    new_chat_command,
     register_handlers,
+    start_command,
 )
 
 # ---------------------------------------------------------------------------
@@ -86,6 +92,14 @@ class _FakeMessage:
 
     async def reply_text(self, text: str, **kwargs: Any) -> None:
         self.replies.append({"text": text, **kwargs})
+
+    async def reply_photo(
+        self,
+        photo: Any = None,
+        caption: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.replies.append({"photo": photo, "caption": caption, **kwargs})
 
 
 class _DenyingRateLimiter:
@@ -659,6 +673,70 @@ async def test_handle_voice_is_silent_in_group_chat_when_staff_id_empty() -> Non
 
     assert message.replies == []
     assert context.bot.sent == []
+
+
+_COMMAND_HANDLERS = [
+    pytest.param(start_command, id="/start"),
+    pytest.param(help_command, id="/help"),
+    pytest.param(new_chat_command, id="/new"),
+    pytest.param(start_booking_command, id="/book"),
+    pytest.param(cancel_booking_command, id="/cancel"),
+]
+
+
+def _command_update(chat_id: int, chat_type: str) -> SimpleNamespace:
+    message = _FakeMessage(chat_id, text="/start")
+    return SimpleNamespace(
+        effective_message=message,
+        effective_user=_telegram_user(),
+        effective_chat=SimpleNamespace(id=chat_id, type=chat_type),
+    )
+
+
+@pytest.mark.parametrize("handler", _COMMAND_HANDLERS)
+async def test_all_commands_are_silent_in_group_chat_when_staff_id_empty(
+    handler: Any,
+) -> None:
+    context = _handler_context("")
+    chat_id = -1001234567890
+    update = _command_update(chat_id, "group")
+
+    await handler(update, context)
+
+    assert update.effective_message.replies == []
+    assert context.bot.sent == []
+
+
+@pytest.mark.parametrize("handler", _COMMAND_HANDLERS)
+async def test_all_commands_are_silent_in_configured_staff_group(
+    handler: Any,
+) -> None:
+    context = _handler_context("-1001234567890")
+    chat_id = -1001234567890
+    update = _command_update(chat_id, "group")
+
+    await handler(update, context)
+
+    assert update.effective_message.replies == []
+    assert context.bot.sent == []
+
+
+def test_is_non_private_or_staff_chat_blocks_configured_staff_id_without_group_type() -> None:
+    context = _handler_context("-1001234567890")
+
+    assert (
+        _is_non_private_or_staff_chat(
+            context, SimpleNamespace(id=-1001234567890, type="private")
+        )
+        is True
+    )
+    assert (
+        _is_non_private_or_staff_chat(
+            context, SimpleNamespace(id=123456789, type="private")
+        )
+        is False
+    )
+    assert _is_non_private_or_staff_chat(context, None) is False
 
 
 class _RecordingApplication:
