@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -10,6 +11,10 @@ from uuid import UUID
 logger = logging.getLogger(__name__)
 
 DEFAULT_HISTORY_TURNS = 4
+MAX_SOURCE_LABELS = 3
+MAX_SOURCE_LABEL_CHARS = 60
+
+_TITLE_DASH_RE = re.compile(r"\s+[—–-]\s+")
 
 _EMPTY_KB_FALLBACK_EN = (
     "I'm sorry — our hotel information service is unavailable right now, so I cannot "
@@ -118,7 +123,7 @@ class RagService:
 
 
 def _dedupe_sources(chunks: list[Any]) -> list[str]:
-    """Return unique, order-preserving source labels for the retrieved chunks."""
+    """Return up to three unique, order-preserving short source labels."""
     sources: list[str] = []
     seen: set[str] = set()
     for chunk in chunks:
@@ -126,14 +131,40 @@ def _dedupe_sources(chunks: list[Any]) -> list[str]:
         if label and label not in seen:
             seen.add(label)
             sources.append(label)
+            if len(sources) >= MAX_SOURCE_LABELS:
+                break
     return sources
 
 
 def _source_label(chunk: Any) -> str:
-    title = str(getattr(chunk, "title", "") or "").strip()
-    section = str(getattr(chunk, "section_path", "") or "").strip()
-    if title and section:
-        return f"{title} — {section}"
-    if title:
-        return title
-    return str(getattr(chunk, "source_path", "") or "").strip()
+    """Return a short source label that never repeats the document title."""
+    title = _clean_text(getattr(chunk, "title", ""))
+    section = _clean_text(getattr(chunk, "section_path", ""))
+    topic = _title_topic(title)
+
+    segments = [segment.strip() for segment in section.split(">") if segment.strip()]
+    while segments and segments[0] in {title, topic}:
+        segments.pop(0)
+
+    if segments:
+        label = segments[-1]
+    elif topic:
+        label = topic
+    else:
+        label = _clean_text(getattr(chunk, "source_path", ""))
+
+    if len(label) > MAX_SOURCE_LABEL_CHARS:
+        label = label[: MAX_SOURCE_LABEL_CHARS - 1].rstrip() + "…"
+    return label
+
+
+def _clean_text(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _title_topic(title: str) -> str:
+    """Return the concise topic part of a title such as ``Hotel — Topic``."""
+    if not title:
+        return ""
+    parts = [part.strip() for part in _TITLE_DASH_RE.split(title) if part.strip()]
+    return parts[-1] if parts else title

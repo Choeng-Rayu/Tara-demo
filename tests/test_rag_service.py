@@ -7,7 +7,15 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.rag.service import RagReply, RagService, contains_khmer
+from app.rag.llm import _SYSTEM_PROMPT_TEMPLATE
+from app.rag.service import (
+    MAX_SOURCE_LABELS,
+    RagReply,
+    RagService,
+    _dedupe_sources,
+    _source_label,
+    contains_khmer,
+)
 
 CONTACT = "reservation@taraangkorhotel.com or +855 63 966 661"
 
@@ -239,10 +247,7 @@ async def test_sources_are_deduplicated_and_grounded_in_chunks() -> None:
 
     reply = await service.answer(1, 2, "How much is the Romantic Package?")
 
-    assert reply.sources == [
-        "Tara Angkor Hotel — Packages — Packages > Romantic Package",
-        "Tara Angkor Hotel — Dining — Dining > Tong Tara",
-    ]
+    assert reply.sources == ["Romantic Package", "Tong Tara"]
     assert reply.chunk_ids == [first_id, second_id, third_id]
 
 
@@ -253,7 +258,61 @@ async def test_title_without_section_uses_title_only_source_label() -> None:
 
     reply = await service.answer(1, 2, "Where is the hotel?")
 
-    assert reply.sources == ["Tara Angkor Hotel — Overview"]
+    assert reply.sources == ["Overview"]
+
+
+def test_source_label_strips_duplicate_title_prefix() -> None:
+    chunk = _Chunk(
+        id=uuid4(),
+        title="Tara Angkor Hotel — Rooms and Suites",
+        section_path="Tara Angkor Hotel — Rooms and Suites > Deluxe Room",
+    )
+
+    label = _source_label(chunk)
+
+    assert label == "Deluxe Room"
+    assert "Tara Angkor Hotel" not in label
+    assert "Rooms and Suites >" not in label
+
+
+def test_source_label_falls_back_to_title_topic_when_section_repeats_title() -> None:
+    chunk = _Chunk(
+        id=uuid4(),
+        title="Tara Angkor Hotel — Rooms and Suites",
+        section_path="Tara Angkor Hotel — Rooms and Suites",
+    )
+
+    assert _source_label(chunk) == "Rooms and Suites"
+
+
+def test_dedupe_sources_caps_labels_at_three() -> None:
+    titles = ("Rooms and Suites", "Packages", "Dining and Bars", "Experiences and Events")
+    chunks = [
+        _Chunk(
+            id=uuid4(),
+            title=f"Tara Angkor Hotel — {name}",
+            section_path=f"Tara Angkor Hotel — {name}",
+        )
+        for name in titles
+    ]
+
+    sources = _dedupe_sources(chunks)
+
+    assert len(sources) == MAX_SOURCE_LABELS == 3
+    assert sources == ["Rooms and Suites", "Packages", "Dining and Bars"]
+
+
+def test_system_prompt_requires_strict_scope_guard_and_warm_support_tone() -> None:
+    prompt = _SYSTEM_PROMPT_TEMPLATE.lower()
+
+    assert "strict scope guard" in prompt
+    assert "off-topic" in prompt
+    assert "do not answer it" in prompt
+    assert "never" in prompt and "compute math" in prompt
+    assert "customer support" in prompt
+    assert "warm" in prompt
+    assert "**bold labels**" in prompt
+    assert "{contact}" in prompt
 
 
 async def test_answer_persists_user_and_assistant_messages_with_retrieved_chunk_ids() -> None:

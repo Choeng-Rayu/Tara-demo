@@ -41,6 +41,7 @@ services:
       CHUNK_OVERLAP_CHARS: ${CHUNK_OVERLAP_CHARS:-150}
       RAG_TOP_K: ${RAG_TOP_K:-6}
       RAG_HISTORY_TURNS: ${RAG_HISTORY_TURNS:-6}
+      SHOW_SOURCES: ${SHOW_SOURCES:-false}
       HOTEL_NAME: ${HOTEL_NAME:-Tara Angkor Hotel}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-json}

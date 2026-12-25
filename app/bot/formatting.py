@@ -23,8 +23,8 @@ def format_response_html(text: str, sources: list[str] | None = None) -> str:
         cleaned = [html.escape(source, quote=False).strip() for source in sources if source]
         cleaned = [source for source in cleaned if source]
         if cleaned:
-            footer = ", ".join(cleaned)
-            rendered = f"{rendered}\n\n<i>Sources: {footer}</i>"
+            footer = " · ".join(cleaned)
+            rendered = f"{rendered}\n\n<i>📎 {footer}</i>"
 
     return rendered
 

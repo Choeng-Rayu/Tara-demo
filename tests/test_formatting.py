@@ -39,7 +39,7 @@ def test_format_escapes_bold_inner_content() -> None:
 
 def test_format_appends_sources_footer_escaped_and_italic() -> None:
     rendered = format_response_html("Answer", sources=["Rooms <FAQ>", "Spa & Wellness"])
-    assert rendered.endswith("<i>Sources: Rooms &lt;FAQ&gt;, Spa &amp; Wellness</i>")
+    assert rendered.endswith("<i>📎 Rooms &lt;FAQ&gt; · Spa &amp; Wellness</i>")
     assert "<b>" not in rendered
 
 
@@ -114,8 +114,8 @@ def test_split_and_format_html_aligns_chunks_and_adds_sources_once() -> None:
     )
 
     assert len(html_chunks) == len(plain_chunks) > 1
-    assert html_chunks[-1].endswith("<i>Sources: FAQ</i>")
-    assert all("<i>Sources" not in chunk for chunk in html_chunks[:-1])
+    assert html_chunks[-1].endswith("<i>📎 FAQ</i>")
+    assert all("<i>📎" not in chunk for chunk in html_chunks[:-1])
     assert "".join(plain_chunks) == text
 
 

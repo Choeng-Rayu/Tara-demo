@@ -121,7 +121,7 @@ def _plain_fallback(chunk: str, sources: list[str] | None) -> str:
     if sources:
         cleaned = [source.strip() for source in sources if source and source.strip()]
         if cleaned:
-            chunk = f"{chunk}\n\nSources: {', '.join(cleaned)}"
+            chunk = f"{chunk}\n\n📎 {' · '.join(cleaned)}"
     if len(chunk) > MAX_TELEGRAM_MESSAGE_LENGTH:
         chunk = chunk[:MAX_TELEGRAM_MESSAGE_LENGTH]
     return chunk
@@ -203,10 +203,17 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
 
     rag_service = context.application.bot_data["rag_service"]
+    settings = context.application.bot_data.get("settings")
     typing_task = asyncio.create_task(_typing_indicator(context, chat.id))
     try:
         reply = await rag_service.answer(user.id, chat.id, user_text)
-        await send_safe_reply(message, reply.answer, sources=reply.sources)
+        await send_safe_reply(
+            message,
+            reply.answer,
+            sources=reply.sources
+            if (settings and getattr(settings, "show_sources", False))
+            else None,
+        )
     except Exception:
         logger.exception(
             "Failed to answer message for user %s in chat %s", user.id, chat.id

@@ -49,6 +49,7 @@ class Settings(BaseSettings):
 
     kb_dir: str = "data/knowledge_base"
     auto_ingest_on_startup: bool = False
+    show_sources: bool = False
 
     rag_top_k: int = 6
     rag_history_turns: int = 6
