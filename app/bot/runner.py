@@ -38,6 +38,7 @@ def build_telegram_application(settings: Settings, rag_service: RagService) -> A
 
     application.bot_data["rag_service"] = rag_service
     application.bot_data["settings"] = settings
+    application.bot_data["booking_sessions"] = {}
     application.bot_data["rate_limiter"] = SlidingWindowRateLimiter(
         max_requests=getattr(settings, "telegram_rate_limit_per_minute", 20),
         window_seconds=getattr(settings, "rate_limit_window_seconds", 60.0),

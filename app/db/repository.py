@@ -6,7 +6,7 @@ import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -190,6 +190,23 @@ class ChunkInput:
     embedding: Sequence[float]
 
 
+@dataclass(frozen=True)
+class DemoBookingInput:
+    reference_code: str
+    telegram_user_id: int
+    telegram_chat_id: int
+    selection_type: str
+    selection_name: str
+    price_label: str
+    check_in_date: date
+    check_out_date: date
+    nights: int
+    guests_label: str
+    guest_name: str
+    contact: str
+    special_request: str = "None"
+
+
 def _coerce_uuid(value: Any) -> UUID:
     if isinstance(value, UUID):
         return value
@@ -325,6 +342,82 @@ class Repository:
         if row is None:
             raise RuntimeError("failed to insert message")
         return int(row[0])
+
+    # ------------------------------------------------------------- bookings
+
+    async def save_demo_booking(self, booking: DemoBookingInput) -> UUID:
+        async with self._pool.connection() as conn:
+            async with conn.transaction():
+                cur = await conn.execute(
+                    """
+                    INSERT INTO demo_bookings (
+                        reference_code, telegram_user_id, telegram_chat_id,
+                        selection_type, selection_name, price_label,
+                        check_in_date, check_out_date, nights, guests_label,
+                        guest_name, contact, special_request
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        booking.reference_code,
+                        int(booking.telegram_user_id),
+                        int(booking.telegram_chat_id),
+                        booking.selection_type,
+                        booking.selection_name,
+                        booking.price_label,
+                        booking.check_in_date,
+                        booking.check_out_date,
+                        int(booking.nights),
+                        booking.guests_label,
+                        booking.guest_name,
+                        booking.contact,
+                        booking.special_request or "None",
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("failed to insert demo booking")
+        return _coerce_uuid(row[0])
+
+    async def list_recent_demo_bookings(
+        self, telegram_user_id: int, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        if limit <= 0:
+            return []
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT
+                    reference_code, selection_type, selection_name, price_label,
+                    check_in_date, check_out_date, nights, guests_label,
+                    guest_name, contact, special_request, status, created_at
+                FROM demo_bookings
+                WHERE telegram_user_id = %s
+                ORDER BY created_at DESC
+                LIMIT %s
+                """,
+                (int(telegram_user_id), int(limit)),
+            )
+            rows = await cur.fetchall()
+        return [
+            {
+                "reference_code": row[0],
+                "selection_type": row[1],
+                "selection_name": row[2],
+                "price_label": row[3],
+                "check_in_date": row[4],
+                "check_out_date": row[5],
+                "nights": int(row[6]),
+                "guests_label": row[7],
+                "guest_name": row[8],
+                "contact": row[9],
+                "special_request": row[10],
+                "status": row[11],
+                "created_at": row[12],
+            }
+            for row in rows
+        ]
 
     # --------------------------------------------------------------- ingest
 
