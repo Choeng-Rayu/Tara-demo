@@ -214,6 +214,32 @@ class BookingSession:
     updated_at: float = field(default_factory=time.monotonic)
 
 
+def format_selection_label(session: BookingSession) -> str:
+    """Return room/package label, including room tier for packages."""
+    name = session.selection_name or "—"
+    if session.selection_type == "package" and session.room_tier:
+        return f"{name}, {session.room_tier}"
+    return name
+
+
+def _parse_guest_count(guests_label: str) -> int:
+    return sum(int(n) for n in re.findall(r"\d+", guests_label or ""))
+
+
+def extra_guest_note(session: BookingSession) -> str:
+    """Note when a non-Family package has more than 2 guests."""
+    if (
+        session.selection_type == "package"
+        and session.selection_id != "family"
+        and _parse_guest_count(session.guests_label) > 2
+    ):
+        return (
+            "Packages are for 2 people — the hotel will confirm the extra person "
+            "and any additional charge."
+        )
+    return ""
+
+
 def generate_demo_reference() -> str:
     """Return a demo reference code such as ``TARA-DEMO-7K2Q9Z``."""
     alphabet = string.ascii_uppercase + string.digits
@@ -503,10 +529,11 @@ def render_summary_html(session: BookingSession) -> str:
     guest_name = html.escape(session.guest_name or "Guest")
     contact = html.escape(session.contact or "Not provided")
     special_request = html.escape(session.special_request or "None")
-    selection_name = html.escape(session.selection_name or "—")
+    selection_label = html.escape(format_selection_label(session))
     room_tier = html.escape(session.room_tier or "—")
     price_label = html.escape(session.price_label or ROOM_PRICE_LABEL)
     guests_label = html.escape(session.guests_label or "—")
+    note = extra_guest_note(session)
 
     check_in = (
         session.check_in_date.strftime("%d %b %Y")
@@ -527,11 +554,9 @@ def render_summary_html(session: BookingSession) -> str:
         "",
         "🏨 <b>Your Demo Booking Request</b>",
         "",
-        f"• <b>{selection_type}:</b> {selection_name}",
+        f"• <b>{selection_type}:</b> {selection_label}",
     ]
-    if session.selection_type == "package":
-        lines.append(f"• <b>Room tier:</b> {room_tier}")
-    else:
+    if session.selection_type != "package":
         lines.append(f"• <b>Details:</b> {room_tier or '—'}")
     lines.extend(
         [
@@ -540,6 +565,12 @@ def render_summary_html(session: BookingSession) -> str:
             f"• <b>Nights:</b> {nights_label}",
             f"• <b>Check-out:</b> {check_out}",
             f"• <b>Guests:</b> {guests_label}",
+        ]
+    )
+    if note:
+        lines.append(f"⚠️ <i>{html.escape(note)}</i>")
+    lines.extend(
+        [
             f"• <b>Guest name:</b> {guest_name}",
             f"• <b>Contact:</b> {contact}",
             f"• <b>Special request:</b> {special_request}",
@@ -601,9 +632,10 @@ def render_staff_notification_html(
     session: BookingSession, reference: str, user: Any | None = None
 ) -> str:
     """Render the HTML card posted to the Reservations staff group."""
-    selection_name = html.escape(session.selection_name or "—")
+    selection_name = html.escape(format_selection_label(session))
     price_label = html.escape(session.price_label or ROOM_PRICE_LABEL)
     guests_label = html.escape(session.guests_label or "—")
+    note = extra_guest_note(session)
     guest_name = html.escape(session.guest_name or "Guest")
     contact = html.escape(session.contact or "Not provided")
     special_request = html.escape(session.special_request or "None")
@@ -630,10 +662,16 @@ def render_staff_notification_html(
         f"🛏️ <b>Room / Package:</b> {selection_name} ({price_label})",
         f"📅 <b>Check-in → Check-out:</b> {check_in} → {check_out} ({nights_label})",
         f"👥 <b>Guests:</b> {guests_label}",
-        f"🧑 <b>Guest Name:</b> {guest_name}",
-        f"📞 <b>Contact:</b> {contact}",
-        f"📝 <b>Special Request:</b> {special_request}",
     ]
+    if note:
+        lines.append(f"⚠️ <b>Extra Guest:</b> {html.escape(note)}")
+    lines.extend(
+        [
+            f"🧑 <b>Guest Name:</b> {guest_name}",
+            f"📞 <b>Contact:</b> {contact}",
+            f"📝 <b>Special Request:</b> {special_request}",
+        ]
+    )
     telegram_user = _render_telegram_user_html(user)
     if telegram_user:
         lines.append(f"💬 <b>Telegram User:</b> {telegram_user}")
@@ -763,11 +801,15 @@ async def _notify_staff_group(
 
 def _after_date_prompt(session: BookingSession) -> tuple[str, InlineKeyboardMarkup]:
     if session.selection_type == "package":
-        return (
+        prompt = (
             f"👥 <b>How many guests will be staying?</b>\n"
-            f"<i>{html.escape(session.selection_name)}</i>",
-            guests_keyboard(),
+            f"<i>{html.escape(session.selection_name)}</i>"
         )
+        if session.selection_id != "family":
+            prompt += (
+                "\n<i>(Packages are for 2 people — the hotel will confirm any extra person.)</i>"
+            )
+        return prompt, guests_keyboard()
     check_in_text = (
         session.check_in_date.strftime("%d %b %Y")
         if session.check_in_date is not None
@@ -1051,7 +1093,10 @@ async def handle_booking_callback(update: Update, context: ContextTypes.DEFAULT_
         session.guests_label = GUEST_OPTIONS[idx]
         session.awaiting_field = "name"
         _store_session(context, session)
-        await _deliver_callback(query, _name_prompt(session), skip_input_keyboard("name"))
+        prompt = _name_prompt(session)
+        if note := extra_guest_note(session):
+            prompt = f"⚠️ <i>{html.escape(note)}</i>\n\n{prompt}"
+        await _deliver_callback(query, prompt, skip_input_keyboard("name"))
         return
 
     if data.startswith("book:skip:"):
@@ -1140,7 +1185,7 @@ async def _confirm_booking(
                 telegram_user_id=session.user_id,
                 telegram_chat_id=session.chat_id,
                 selection_type=session.selection_type or "room",
-                selection_name=session.selection_name or "Room",
+                selection_name=format_selection_label(session),
                 price_label=session.price_label or ROOM_PRICE_LABEL,
                 check_in_date=session.check_in_date,
                 check_out_date=check_out,
@@ -1301,8 +1346,11 @@ async def handle_booking_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         session.guest_name = text
         session.awaiting_field = "contact"
         _store_session(context, session)
+        prompt = _contact_prompt(session)
+        if note := extra_guest_note(session):
+            prompt = f"⚠️ <i>{html.escape(note)}</i>\n\n{prompt}"
         await message.reply_text(
-            _contact_prompt(session),
+            prompt,
             reply_markup=skip_input_keyboard("contact"),
             parse_mode=ParseMode.HTML,
         )

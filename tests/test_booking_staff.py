@@ -13,8 +13,11 @@ from app.bot.booking import (
     BookingSession,
     _confirm_booking,
     _notify_staff_group,
+    extra_guest_note,
+    format_selection_label,
     handle_staff_callback,
     render_staff_notification_html,
+    render_summary_html,
     staff_action_keyboard,
 )
 from app.bot.handlers import (
@@ -160,6 +163,138 @@ def _session() -> BookingSession:
         contact="guest@example.com & <b>",
         special_request="<script>boom</script>",
     )
+
+
+def _package_session(
+    *,
+    selection_id: str = "staycation",
+    selection_name: str = "Staycation Package",
+    room_tier: str = "Superior",
+    price_label: str = "$220",
+    guests_label: str = "2 Adults",
+) -> BookingSession:
+    return BookingSession(
+        user_id=123456789,
+        chat_id=987654321,
+        selection_type="package",
+        selection_id=selection_id,
+        selection_name=selection_name,
+        room_tier=room_tier,
+        price_label=price_label,
+        check_in_date=date(2027, 1, 10),
+        nights=2,
+        guests_label=guests_label,
+        guest_name="Dara Sok",
+        contact="guest@example.com",
+        special_request="None",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Package room tier and extra-guest note helpers
+# ---------------------------------------------------------------------------
+
+
+def test_format_selection_label_includes_room_tier_for_packages() -> None:
+    assert format_selection_label(_package_session()) == "Staycation Package, Superior"
+
+
+def test_format_selection_label_returns_bare_room_name() -> None:
+    room = BookingSession(
+        user_id=1,
+        chat_id=2,
+        selection_type="room",
+        selection_id="deluxe",
+        selection_name="Deluxe Room",
+        room_tier="35 m² · 2–3 guests",
+    )
+
+    assert format_selection_label(room) == "Deluxe Room"
+
+
+def test_render_staff_notification_html_includes_package_room_tier() -> None:
+    text = render_staff_notification_html(_package_session(), "TARA-DEMO-ABC123")
+
+    assert "🛏️ <b>Room / Package:</b> Staycation Package, Superior ($220)" in text
+
+
+def test_render_summary_html_includes_package_room_tier_without_tier_line() -> None:
+    text = render_summary_html(_package_session())
+
+    assert "• <b>Package:</b> Staycation Package, Superior" in text
+    assert "Room tier:" not in text
+
+
+@pytest.mark.parametrize(
+    ("selection_id", "selection_name", "room_tier", "price_label"),
+    [
+        ("staycation", "Staycation Package", "Superior", "$220"),
+        ("romantic", "Romantic Package", "Deluxe", "$447"),
+        ("spa", "Spa Retreat Package", "Superior", "$240"),
+    ],
+)
+@pytest.mark.parametrize("guests_label", ["2 Adults + 1 Child", "3 Adults", "4 Adults"])
+def test_extra_guest_note_for_non_family_packages_over_two_guests(
+    selection_id: str,
+    selection_name: str,
+    room_tier: str,
+    price_label: str,
+    guests_label: str,
+) -> None:
+    session = _package_session(
+        selection_id=selection_id,
+        selection_name=selection_name,
+        room_tier=room_tier,
+        price_label=price_label,
+        guests_label=guests_label,
+    )
+
+    assert extra_guest_note(session) != ""
+
+
+@pytest.mark.parametrize("guests_label", ["1 Adult", "2 Adults"])
+def test_extra_guest_note_empty_for_one_or_two_guests(guests_label: str) -> None:
+    assert extra_guest_note(_package_session(guests_label=guests_label)) == ""
+
+
+def test_extra_guest_note_empty_for_family_package() -> None:
+    session = _package_session(
+        selection_id="family",
+        selection_name="Family Holidays Package",
+        room_tier="Family Suite",
+        price_label="$492",
+        guests_label="2 Adults + 2 Children",
+    )
+
+    assert extra_guest_note(session) == ""
+
+
+def test_renderers_include_extra_guest_note_for_package_over_two_guests() -> None:
+    session = _package_session(guests_label="3 Adults")
+
+    assert "⚠️ <i>Packages are for 2 people" in render_summary_html(session)
+    assert "⚠️ <b>Extra Guest:</b> Packages are for 2 people" in (
+        render_staff_notification_html(session, "TARA-DEMO-ABC123")
+    )
+
+
+def test_renderers_omit_extra_guest_note_for_two_guest_and_family_bookings() -> None:
+    sessions = (
+        _package_session(guests_label="2 Adults"),
+        _package_session(
+            selection_id="family",
+            selection_name="Family Holidays Package",
+            room_tier="Family Suite",
+            price_label="$492",
+            guests_label="2 Adults + 2 Children",
+        ),
+    )
+
+    for session in sessions:
+        assert "Packages are for 2 people" not in render_summary_html(session)
+        assert "Packages are for 2 people" not in render_staff_notification_html(
+            session, "TARA-DEMO-ABC123"
+        )
 
 
 # ---------------------------------------------------------------------------
