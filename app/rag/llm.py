@@ -142,7 +142,7 @@ class RayuCodeLLM:
         )
 
         # Khmer Unicode needs roughly 2x the tokens per sentence versus English.
-        content = await self._complete(messages, temperature=0.25, max_tokens=1000)
+        content = await self._complete(messages, temperature=0.25, max_tokens=2000)
         answer = content.strip()
         if not answer:
             raise RuntimeError("The language model returned an empty answer.")
@@ -166,7 +166,13 @@ class RayuCodeLLM:
         )
         if not response.choices:
             return ""
-        return response.choices[0].message.content or ""
+        choice = response.choices[0]
+        if getattr(choice, "finish_reason", None) == "length":
+            logger.warning(
+                "LLM response was truncated (finish_reason=length, max_tokens=%s).",
+                max_tokens,
+            )
+        return choice.message.content or ""
 
     def _contact_fallback(self) -> str:
         contact = getattr(self._settings, "hotel_contact_fallback", "") or ""

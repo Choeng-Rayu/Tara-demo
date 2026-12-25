@@ -29,6 +29,7 @@ from app.bot.booking import (
     clear_booking_session,
     handle_booking_callback,
     handle_booking_text,
+    handle_staff_callback,
     should_offer_booking_button,
     start_booking_command,
     start_menu_keyboard,
@@ -275,11 +276,22 @@ async def new_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     await message.reply_text(NEW_CHAT_TEXT)
 
 
+def _is_staff_group(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> bool:
+    """Return whether ``chat_id`` is the configured Reservations staff group."""
+    settings = context.application.bot_data.get("settings")
+    staff_chat_id = str(
+        getattr(settings, "booking_staff_chat_id", "") or ""
+    ).strip()
+    return bool(staff_chat_id) and str(chat_id) == staff_chat_id
+
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
     if message is None or user is None or chat is None or message.text is None:
+        return
+    if _is_staff_group(context, chat.id):
         return
 
     user_text = message.text.strip()
@@ -381,9 +393,18 @@ async def handle_quick_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def handle_non_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if update.effective_message is None:
+    message = update.effective_message
+    if message is None:
         return
-    await update.effective_message.reply_text(NON_TEXT_TEXT)
+    chat = update.effective_chat
+    chat_id = (
+        chat.id
+        if chat is not None
+        else getattr(getattr(message, "chat", None), "id", None)
+    )
+    if chat_id is not None and _is_staff_group(context, chat_id):
+        return
+    await message.reply_text(NON_TEXT_TEXT)
 
 
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -392,6 +413,8 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     user = update.effective_user
     chat = update.effective_chat
     if message is None or user is None or chat is None:
+        return
+    if _is_staff_group(context, chat.id):
         return
 
     media = message.voice or message.audio
@@ -526,6 +549,9 @@ def register_handlers(application: Application) -> None:
     )
     application.add_handler(
         CallbackQueryHandler(handle_quick_callback, pattern=r"^quick:")
+    )
+    application.add_handler(
+        CallbackQueryHandler(handle_staff_callback, pattern=r"^staff:")
     )
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text)

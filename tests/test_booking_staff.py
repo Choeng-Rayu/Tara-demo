@@ -13,9 +13,18 @@ from app.bot.booking import (
     BookingSession,
     _confirm_booking,
     _notify_staff_group,
+    handle_staff_callback,
     render_staff_notification_html,
+    staff_action_keyboard,
 )
-from app.bot.handlers import HOTEL_EMAIL, HOTEL_PHONE, START_TEXT
+from app.bot.handlers import (
+    HOTEL_EMAIL,
+    HOTEL_PHONE,
+    START_TEXT,
+    _is_staff_group,
+    handle_text,
+    handle_voice,
+)
 
 # ---------------------------------------------------------------------------
 # Fake Telegram helpers
@@ -43,6 +52,39 @@ class _FakeQuery:
         self.edited.append({"text": text, **kwargs})
 
 
+class _StaffQuery:
+    def __init__(self, data: str, user: Any, message: Any) -> None:
+        self.data = data
+        self.from_user = user
+        self.message = message
+        self.answers: list[dict[str, Any]] = []
+        self.edited: list[dict[str, Any]] = []
+
+    async def answer(self, text: str | None = None, **kwargs: Any) -> None:
+        self.answers.append({"text": text, **kwargs})
+
+    async def edit_message_text(self, text: str, **kwargs: Any) -> None:
+        self.edited.append({"text": text, **kwargs})
+
+
+class _FakeMessage:
+    def __init__(self, chat_id: int, *, text: str | None = None, voice: Any = None) -> None:
+        self.chat_id = chat_id
+        self.chat = SimpleNamespace(id=chat_id)
+        self.text = text
+        self.voice = voice
+        self.audio = None
+        self.replies: list[dict[str, Any]] = []
+
+    async def reply_text(self, text: str, **kwargs: Any) -> None:
+        self.replies.append({"text": text, **kwargs})
+
+
+class _DenyingRateLimiter:
+    async def allow(self, user_id: int) -> bool:
+        return False
+
+
 def _bot_data(chat_id: str = "") -> dict[str, Any]:
     return {
         "settings": SimpleNamespace(booking_staff_chat_id=chat_id),
@@ -60,6 +102,45 @@ def _context(bot_data: dict[str, Any], *, error: Exception | None = None) -> Sim
 def _telegram_user() -> SimpleNamespace:
     return SimpleNamespace(
         first_name="Dara", last_name="Sok", username="dara_sok", id=123456789
+    )
+
+
+def _staff_update(
+    data: str,
+    *,
+    chat_id: str = "-1001234567890",
+    message_text: str | None = None,
+    user: Any | None = None,
+) -> tuple[SimpleNamespace, _StaffQuery, Any]:
+    actor = user or _telegram_user()
+    message = SimpleNamespace(
+        chat_id=chat_id,
+        text=message_text
+        if message_text is not None
+        else render_staff_notification_html(_session(), "TARA-DEMO-ABC123", actor),
+        text_html=None,
+    )
+    query = _StaffQuery(data, actor, message)
+    update = SimpleNamespace(
+        callback_query=query,
+        effective_message=message,
+        effective_user=actor,
+    )
+    return update, query, message
+
+
+def _handler_context(staff_chat_id: str = "-1001234567890") -> SimpleNamespace:
+    bot_data = {
+        "settings": SimpleNamespace(
+            booking_staff_chat_id=staff_chat_id, voice_enabled=False
+        ),
+        "booking_sessions": {},
+        "rate_limiter": _DenyingRateLimiter(),
+        "rag_service": SimpleNamespace(),
+    }
+    return SimpleNamespace(
+        bot=_FakeBot(),
+        application=SimpleNamespace(bot_data=bot_data),
     )
 
 
@@ -89,7 +170,8 @@ def _session() -> BookingSession:
 def test_render_staff_notification_html_escapes_fields_and_includes_details() -> None:
     text = render_staff_notification_html(_session(), "TARA-DEMO-ABC123", _telegram_user())
 
-    assert "🔔 <b>New Demo Booking Request</b>" in text
+    assert "🏨 <b>New Demo Booking Request</b>" in text
+    assert "📌 <b>Status:</b> 🟡 Pending Review" in text
     assert "<code>TARA-DEMO-ABC123</code>" in text
     assert "Romantic Package" in text
     assert "($447)" in text
@@ -97,7 +179,9 @@ def test_render_staff_notification_html_escapes_fields_and_includes_details() ->
     assert "2 Adults" in text
     assert "Dara Sok" in text
     assert "(@dara_sok)" in text
-    assert "<i>ℹ️ Demo request sent from Tara Angkor AI assistant.</i>" in text
+    assert "🕒 <b>Received:</b>" in text
+    assert "ICT" in text
+    assert "<i>ℹ️ Demo booking sent from Tara Angkor AI assistant.</i>" in text
 
     assert "<script>" not in text
     assert "&lt;script&gt;" in text
@@ -120,6 +204,46 @@ def test_render_staff_notification_html_omits_telegram_line_without_user() -> No
 
 
 # ---------------------------------------------------------------------------
+# staff_action_keyboard
+# ---------------------------------------------------------------------------
+
+
+def test_staff_action_keyboard_callbacks_fit_telegram_limit() -> None:
+    reference = "TARA-DEMO-XXXXXX"
+    for reviewed in (False, True):
+        keyboard = staff_action_keyboard(reference, reviewed=reviewed)
+        callbacks = [
+            button.callback_data
+            for row in keyboard.inline_keyboard
+            for button in row
+        ]
+        assert callbacks
+        assert all(len(cb.encode("utf-8")) <= 64 for cb in callbacks)
+
+
+def test_staff_action_keyboard_drops_review_button_after_review() -> None:
+    reference = "TARA-DEMO-ABC123"
+    pending = staff_action_keyboard(reference)
+    pending_callbacks = [
+        button.callback_data for row in pending.inline_keyboard for button in row
+    ]
+    assert pending_callbacks == [
+        f"staff:reviewed:{reference}",
+        f"staff:contacted:{reference}",
+        f"staff:unavailable:{reference}",
+    ]
+
+    reviewed = staff_action_keyboard(reference, reviewed=True)
+    reviewed_callbacks = [
+        button.callback_data for row in reviewed.inline_keyboard for button in row
+    ]
+    assert reviewed_callbacks == [
+        f"staff:contacted:{reference}",
+        f"staff:unavailable:{reference}",
+    ]
+
+
+# ---------------------------------------------------------------------------
 # _notify_staff_group
 # ---------------------------------------------------------------------------
 
@@ -139,6 +263,16 @@ async def test_notify_staff_group_sends_html_message_to_configured_chat() -> Non
     assert sent["text"] == render_staff_notification_html(
         session, "TARA-DEMO-ABC123", query.from_user
     )
+    markup = sent["reply_markup"]
+    assert markup is not None
+    callbacks = [
+        button.callback_data for row in markup.inline_keyboard for button in row
+    ]
+    assert callbacks == [
+        "staff:reviewed:TARA-DEMO-ABC123",
+        "staff:contacted:TARA-DEMO-ABC123",
+        "staff:unavailable:TARA-DEMO-ABC123",
+    ]
 
 
 async def test_notify_staff_group_skips_when_chat_id_blank() -> None:
@@ -194,6 +328,134 @@ async def test_confirm_booking_keeps_guest_receipt_when_staff_send_fails() -> No
     receipt = query.edited[0]["text"]
     assert "forwarded to our Reservations team group" not in receipt
     assert "not sent anywhere" in receipt
+
+
+# ---------------------------------------------------------------------------
+# handle_staff_callback
+# ---------------------------------------------------------------------------
+
+
+async def test_handle_staff_callback_rejects_taps_outside_staff_group() -> None:
+    context = _context(_bot_data("-1001234567890"))
+    update, query, _ = _staff_update(
+        "staff:reviewed:TARA-DEMO-ABC123", chat_id="-1009999999999"
+    )
+
+    await handle_staff_callback(update, context)
+
+    assert query.edited == []
+    assert query.answers == [{"text": "Staff group only.", "show_alert": True}]
+
+
+async def test_handle_staff_callback_rejects_when_staff_chat_unconfigured() -> None:
+    context = _context(_bot_data(""))
+    update, query, _ = _staff_update("staff:reviewed:TARA-DEMO-ABC123")
+
+    await handle_staff_callback(update, context)
+
+    assert query.edited == []
+    assert query.answers == [{"text": "Staff group only.", "show_alert": True}]
+
+
+async def test_handle_staff_callback_marks_reviewed_and_keeps_followup_buttons() -> None:
+    context = _context(_bot_data("-1001234567890"))
+    update, query, _ = _staff_update("staff:reviewed:TARA-DEMO-ABC123")
+
+    await handle_staff_callback(update, context)
+
+    assert len(query.edited) == 1
+    edit = query.edited[0]
+    assert edit["parse_mode"] == ParseMode.HTML
+    assert "📌 <b>Status:</b> ✅ Reviewed by @dara_sok · " in edit["text"]
+    assert "ICT" in edit["text"]
+    assert "🟡 Pending Review" not in edit["text"]
+    assert "🏨 <b>New Demo Booking Request</b>" in edit["text"]
+
+    markup = edit["reply_markup"]
+    assert markup is not None
+    callbacks = [
+        button.callback_data for row in markup.inline_keyboard for button in row
+    ]
+    assert callbacks == [
+        "staff:contacted:TARA-DEMO-ABC123",
+        "staff:unavailable:TARA-DEMO-ABC123",
+    ]
+    assert query.answers[-1] == {"text": "Marked as reviewed"}
+
+
+async def test_handle_staff_callback_marks_contacted_and_clears_buttons() -> None:
+    context = _context(_bot_data("-1001234567890"))
+    update, query, _ = _staff_update("staff:contacted:TARA-DEMO-ABC123")
+
+    await handle_staff_callback(update, context)
+
+    assert len(query.edited) == 1
+    edit = query.edited[0]
+    assert "📌 <b>Status:</b> 📞 Contacted by @dara_sok · " in edit["text"]
+    assert "ICT" in edit["text"]
+    assert "🟡 Pending Review" not in edit["text"]
+    assert edit["reply_markup"] is None
+    assert query.answers[-1] == {"text": "Marked as contacted"}
+
+
+async def test_handle_staff_callback_marks_unavailable_with_staff_name_fallback() -> None:
+    context = _context(_bot_data("-1001234567890"))
+    user = SimpleNamespace(first_name="Sophea", last_name="", username=None, id=42)
+    update, query, _ = _staff_update(
+        "staff:unavailable:TARA-DEMO-ABC123", user=user
+    )
+
+    await handle_staff_callback(update, context)
+
+    edit = query.edited[0]
+    assert "📌 <b>Status:</b> ❌ Unavailable (Sophea · " in edit["text"]
+    assert edit["reply_markup"] is None
+    assert query.answers[-1] == {"text": "Marked as unavailable"}
+
+
+# ---------------------------------------------------------------------------
+# _is_staff_group and handler silencing
+# ---------------------------------------------------------------------------
+
+
+def test_is_staff_group_matches_only_configured_chat() -> None:
+    context = _handler_context("-1001234567890")
+
+    assert _is_staff_group(context, -1001234567890) is True
+    assert _is_staff_group(context, 123456789) is False
+    assert _is_staff_group(_handler_context(""), -1001234567890) is False
+
+
+async def test_handle_text_is_silent_inside_staff_group() -> None:
+    context = _handler_context("-1001234567890")
+    chat_id = -1001234567890
+    message = _FakeMessage(chat_id, text="Team, guest called back")
+    update = SimpleNamespace(
+        effective_message=message,
+        effective_user=_telegram_user(),
+        effective_chat=SimpleNamespace(id=chat_id),
+    )
+
+    await handle_text(update, context)
+
+    assert message.replies == []
+    assert context.bot.sent == []
+
+
+async def test_handle_voice_is_silent_inside_staff_group() -> None:
+    context = _handler_context("-1001234567890")
+    chat_id = -1001234567890
+    message = _FakeMessage(chat_id, voice=SimpleNamespace())
+    update = SimpleNamespace(
+        effective_message=message,
+        effective_user=_telegram_user(),
+        effective_chat=SimpleNamespace(id=chat_id),
+    )
+
+    await handle_voice(update, context)
+
+    assert message.replies == []
+    assert context.bot.sent == []
 
 
 # ---------------------------------------------------------------------------

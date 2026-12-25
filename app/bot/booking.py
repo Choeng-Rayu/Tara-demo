@@ -10,11 +10,12 @@ from __future__ import annotations
 import contextlib
 import html
 import logging
+import re
 import secrets
 import string
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -29,6 +30,8 @@ ROOM_PRICE_LABEL = "Quoted by Reservations"
 PACKAGE_SEASON_NOTE = "1 Oct 2026 – 31 Mar 2027 · tax & service included"
 SESSION_TTL_SECONDS = 3600
 SESSION_KEY = "booking_sessions"
+_ICT = timezone(timedelta(hours=7))
+_STAFF_STATUS_RE = re.compile(r"📌 <b>Status:</b> .*")
 
 DEMO_BADGE = "🧪 DEMO ONLY — Not a real reservation & no payment is taken."
 CONTACT_EMAIL = "reservation@taraangkorhotel.com"
@@ -472,6 +475,24 @@ def receipt_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def staff_action_keyboard(reference: str, *, reviewed: bool = False) -> InlineKeyboardMarkup:
+    """Build the inline action buttons shown on a staff booking card."""
+    contacted = InlineKeyboardButton(
+        "📞 Contacted", callback_data=f"staff:contacted:{reference}"
+    )
+    unavailable = InlineKeyboardButton(
+        "❌ Unavailable", callback_data=f"staff:unavailable:{reference}"
+    )
+    if reviewed:
+        rows = [[contacted, unavailable]]
+    else:
+        reviewed_button = InlineKeyboardButton(
+            "✅ Mark Reviewed", callback_data=f"staff:reviewed:{reference}"
+        )
+        rows = [[reviewed_button, contacted], [unavailable]]
+    return InlineKeyboardMarkup(rows)
+
+
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
@@ -602,7 +623,8 @@ def render_staff_notification_html(
         nights_label = f"{session.nights} night(s)"
 
     lines = [
-        "🔔 <b>New Demo Booking Request</b>",
+        "🏨 <b>New Demo Booking Request</b>",
+        "📌 <b>Status:</b> 🟡 Pending Review",
         "",
         f"🧾 <b>Reference:</b> <code>{html.escape(reference)}</code>",
         f"🛏️ <b>Room / Package:</b> {selection_name} ({price_label})",
@@ -615,7 +637,15 @@ def render_staff_notification_html(
     telegram_user = _render_telegram_user_html(user)
     if telegram_user:
         lines.append(f"💬 <b>Telegram User:</b> {telegram_user}")
-    lines.extend(["", "<i>ℹ️ Demo request sent from Tara Angkor AI assistant.</i>"])
+    received = datetime.now(_ICT).strftime("%d %b %Y, %H:%M ICT")
+    lines.extend(
+        [
+            "",
+            f"🕒 <b>Received:</b> {received}",
+            "",
+            "<i>ℹ️ Demo booking sent from Tara Angkor AI assistant.</i>",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -719,6 +749,7 @@ async def _notify_staff_group(
             chat_id=chat_id,
             text=text,
             parse_mode=ParseMode.HTML,
+            reply_markup=staff_action_keyboard(reference),
         )
     except Exception:
         logger.warning(
@@ -1148,6 +1179,83 @@ def _lookup_repo(context: ContextTypes.DEFAULT_TYPE) -> object | None:
     if not hasattr(repo, "save_demo_booking"):
         return None
     return repo
+
+
+# ---------------------------------------------------------------------------
+# Staff group callbacks
+# ---------------------------------------------------------------------------
+
+
+async def handle_staff_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Update the status line of a staff booking card from its inline buttons."""
+    query = update.callback_query
+    message = update.effective_message
+    user = update.effective_user
+    if query is None or message is None or user is None:
+        return
+
+    settings = _bot_data(context).get("settings")
+    staff_chat_id = str(
+        getattr(settings, "booking_staff_chat_id", "") or ""
+    ).strip()
+    message_chat_id = str(
+        getattr(message, "chat_id", "")
+        or getattr(getattr(message, "chat", None), "id", "")
+    )
+    if not staff_chat_id or message_chat_id != staff_chat_id:
+        await query.answer("Staff group only.", show_alert=True)
+        return
+
+    parts = (query.data or "").split(":", 2)
+    if len(parts) != 3:
+        await query.answer("Unknown action.", show_alert=True)
+        return
+    _, action, reference = parts
+
+    username = (getattr(user, "username", "") or "").strip()
+    if username:
+        actor = "@" + html.escape(username)
+    else:
+        first_name = (getattr(user, "first_name", "") or "").strip()
+        actor = html.escape(first_name or "Staff")
+    ts = datetime.now(_ICT).strftime("%H:%M ICT")
+
+    if action == "reviewed":
+        status_html = f"📌 <b>Status:</b> ✅ Reviewed by {actor} · {ts}"
+        toast = "Marked as reviewed"
+        next_markup: InlineKeyboardMarkup | None = staff_action_keyboard(
+            reference, reviewed=True
+        )
+    elif action == "contacted":
+        status_html = f"📌 <b>Status:</b> 📞 Contacted by {actor} · {ts}"
+        toast = "Marked as contacted"
+        next_markup = None
+    elif action == "unavailable":
+        status_html = f"📌 <b>Status:</b> ❌ Unavailable ({actor} · {ts})"
+        toast = "Marked as unavailable"
+        next_markup = None
+    else:
+        await query.answer("Unknown action.", show_alert=True)
+        return
+
+    current_html = (
+        getattr(message, "text_html", None) or getattr(message, "text", "") or ""
+    )
+    updated_html, replaced = _STAFF_STATUS_RE.subn(
+        lambda _match: status_html, current_html, count=1
+    )
+    if not replaced:
+        updated_html = f"{current_html}\n{status_html}" if current_html else status_html
+
+    with contextlib.suppress(BadRequest):
+        await query.edit_message_text(
+            text=updated_html,
+            parse_mode=ParseMode.HTML,
+            reply_markup=next_markup,
+        )
+    await query.answer(toast)
 
 
 # ---------------------------------------------------------------------------
