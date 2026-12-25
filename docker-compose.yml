@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tara_hotel}
+      POSTGRES_USER: ${POSTGRES_USER:-tara}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tara}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tara} -d ${POSTGRES_DB:-tara_hotel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  bot:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://tara:tara@postgres:5432/tara_hotel}
+      RAYUCODE_API_KEY: ${RAYUCODE_API_KEY}
+      RAYUCODE_BASE_URL: ${RAYUCODE_BASE_URL:-https://api.rayucode.com/v1}
+      RAYUCODE_MODEL: ${RAYUCODE_MODEL:-rayu/gemini-helium}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_MODE: ${TELEGRAM_MODE:-polling}
+      TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-multilingual-e5-small}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-384}
+      KB_DIRECTORY: ${KB_DIRECTORY:-data/knowledge_base}
+      AUTO_INGEST_ON_STARTUP: ${AUTO_INGEST_ON_STARTUP:-true}
+      CHUNK_SIZE: ${CHUNK_SIZE:-900}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-150}
+      APP_NAME: ${APP_NAME:-Tara Angkor Hotel Assistant}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - fastembed_cache:/app/.cache/fastembed
+      - ./data/knowledge_base:/app/data/knowledge_base:ro
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  fastembed_cache:

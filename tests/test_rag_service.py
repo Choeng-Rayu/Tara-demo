@@ -1,0 +1,286 @@
+"""Tests for RagService orchestration with mocked repo, embedder and LLM."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+from app.rag.service import RagReply, RagService, contains_khmer
+
+CONTACT = "reservation@taraangkorhotel.com or +855 63 966 661"
+
+
+@dataclass
+class _Chunk:
+    id: UUID
+    title: str
+    section_path: str | None = None
+    content: str = "chunk text"
+    source_path: str = "03_packages.md"
+
+
+@dataclass
+class _FakeRepo:
+    chunk_count: int = 1
+    chunks: list[_Chunk] = field(default_factory=list)
+    history: list[Any] = field(default_factory=list)
+    conversation_id: Any = 7
+    message_calls: list[dict[str, Any]] = field(default_factory=list)
+    history_calls: list[dict[str, Any]] = field(default_factory=list)
+    search_calls: list[dict[str, Any]] = field(default_factory=list)
+    reset_calls: list[tuple[int, int]] = field(default_factory=list)
+
+    async def reset_conversation(self, telegram_user_id: int, telegram_chat_id: int) -> None:
+        self.reset_calls.append((telegram_user_id, telegram_chat_id))
+
+    async def get_or_create_active_conversation(
+        self, telegram_user_id: int, telegram_chat_id: int
+    ) -> Any:
+        return SimpleNamespace(id=self.conversation_id)
+
+    async def get_recent_messages(self, conversation_id: Any, *, limit: int = 10) -> list[Any]:
+        self.history_calls.append({"conversation_id": conversation_id, "limit": limit})
+        return list(self.history)
+
+    async def count_chunks(self) -> int:
+        return self.chunk_count
+
+    async def hybrid_search(
+        self,
+        query: str,
+        embedding: list[float],
+        *,
+        top_k: int,
+        min_vector_score: float,
+    ) -> list[_Chunk]:
+        self.search_calls.append(
+            {
+                "query": query,
+                "embedding": embedding,
+                "top_k": top_k,
+                "min_vector_score": min_vector_score,
+            }
+        )
+        return list(self.chunks)
+
+    async def add_message(
+        self,
+        *,
+        conversation_id: Any,
+        role: str,
+        content: str,
+        retrieved_chunk_ids: list[UUID] | None = None,
+    ) -> None:
+        self.message_calls.append(
+            {
+                "conversation_id": conversation_id,
+                "role": role,
+                "content": content,
+                "retrieved_chunk_ids": retrieved_chunk_ids,
+            }
+        )
+
+
+@dataclass
+class _FakeEmbedder:
+    vector: list[float] = field(default_factory=lambda: [0.5, 0.25])
+    queries: list[str] = field(default_factory=list)
+
+    async def embed_query(self, text: str) -> list[float]:
+        self.queries.append(text)
+        return list(self.vector)
+
+
+@dataclass
+class _FakeLLM:
+    rewritten: str = "rewritten standalone query"
+    answer: str = "Breakfast is 6:00-10:00 at Tong Tara Restaurant."
+    rewrite_calls: list[dict[str, Any]] = field(default_factory=list)
+    answer_calls: list[dict[str, Any]] = field(default_factory=list)
+
+    async def rewrite_query(self, question: str, history: list[Any]) -> str:
+        self.rewrite_calls.append({"question": question, "history": list(history)})
+        return self.rewritten
+
+    async def generate_answer(
+        self, question: str, chunks: list[Any], history: list[Any]
+    ) -> str:
+        self.answer_calls.append(
+            {"question": question, "chunks": list(chunks), "history": list(history)}
+        )
+        return self.answer
+
+
+def _settings() -> SimpleNamespace:
+    return SimpleNamespace(
+        rag_history_turns=4,
+        rag_top_k=6,
+        rag_min_score=0.25,
+        hotel_contact_fallback=CONTACT,
+    )
+
+
+def _service(
+    repo: _FakeRepo,
+    embedder: _FakeEmbedder | None = None,
+    llm: _FakeLLM | None = None,
+) -> tuple[RagService, _FakeEmbedder, _FakeLLM]:
+    embedder = embedder or _FakeEmbedder()
+    llm = llm or _FakeLLM()
+    service = RagService(repo=repo, embedder=embedder, llm=llm, settings=_settings())
+    return service, embedder, llm
+
+
+def test_contains_khmer_detects_khmer_script() -> None:
+    assert contains_khmer("តើអាហារពេលព្រឹកចាប់ផ្តើមម៉ោងប៉ុន្មាន?") is True
+    assert contains_khmer("What time is breakfast?") is False
+    assert contains_khmer("") is False
+    assert contains_khmer("Breakfast starts at 6:00 — អាហារពេលព្រឹក") is True
+
+
+async def test_reset_chat_delegates_to_repository() -> None:
+    repo = _FakeRepo()
+    service, _, _ = _service(repo)
+
+    await service.reset_chat(11, 22)
+
+    assert repo.reset_calls == [(11, 22)]
+
+
+async def test_empty_kb_returns_english_fallback_and_persists_turns() -> None:
+    repo = _FakeRepo(chunk_count=0)
+    service, embedder, llm = _service(repo)
+
+    reply = await service.answer(1, 2, "What time is breakfast?")
+
+    assert isinstance(reply, RagReply)
+    assert reply.kb_empty is True
+    assert reply.sources == []
+    assert reply.chunk_ids == []
+    assert CONTACT in reply.answer
+    assert not contains_khmer(reply.answer)
+    assert llm.rewrite_calls == []
+    assert llm.answer_calls == []
+    assert embedder.queries == []
+    assert repo.search_calls == []
+    assert [call["role"] for call in repo.message_calls] == ["user", "assistant"]
+    assert repo.message_calls[0]["content"] == "What time is breakfast?"
+    assert repo.message_calls[1]["retrieved_chunk_ids"] == []
+    assert repo.message_calls[1]["content"] == reply.answer
+
+
+async def test_empty_kb_returns_khmer_fallback_for_khmer_question() -> None:
+    repo = _FakeRepo(chunk_count=0)
+    service, _, llm = _service(repo)
+
+    reply = await service.answer(1, 2, "តើអាហារពេលព្រឹកចាប់ផ្តើមម៉ោងប៉ុន្មាន?")
+
+    assert reply.kb_empty is True
+    assert contains_khmer(reply.answer)
+    assert CONTACT in reply.answer
+    assert llm.rewrite_calls == []
+    assert [call["role"] for call in repo.message_calls] == ["user", "assistant"]
+
+
+async def test_follow_up_query_rewrite_drives_retrieval_and_answer() -> None:
+    chunk = _Chunk(
+        id=uuid4(), title="Tara Angkor Hotel — Dining", section_path="Dining > Tong Tara"
+    )
+    repo = _FakeRepo(chunks=[chunk], history=[SimpleNamespace(role="user", content="hi")])
+    llm = _FakeLLM(rewritten="What time is breakfast at Tong Tara Restaurant?")
+    service, embedder, _ = _service(repo, llm=llm)
+
+    reply = await service.answer(10, 20, "And what time is that?")
+
+    assert repo.history_calls == [{"conversation_id": 7, "limit": 8}]
+    assert llm.rewrite_calls == [
+        {"question": "And what time is that?", "history": repo.history}
+    ]
+    assert embedder.queries == ["What time is breakfast at Tong Tara Restaurant?"]
+    assert repo.search_calls == [
+        {
+            "query": "What time is breakfast at Tong Tara Restaurant?",
+            "embedding": [0.5, 0.25],
+            "top_k": 6,
+            "min_vector_score": 0.25,
+        }
+    ]
+    assert llm.answer_calls == [
+        {"question": "And what time is that?", "chunks": [chunk], "history": repo.history}
+    ]
+    assert reply.answer == llm.answer
+    assert reply.kb_empty is False
+
+
+async def test_sources_are_deduplicated_and_grounded_in_chunks() -> None:
+    first_id = uuid4()
+    second_id = uuid4()
+    third_id = uuid4()
+    repo = _FakeRepo(
+        chunks=[
+            _Chunk(
+                id=first_id,
+                title="Tara Angkor Hotel — Packages",
+                section_path="Packages > Romantic Package",
+            ),
+            _Chunk(
+                id=second_id,
+                title="Tara Angkor Hotel — Packages",
+                section_path="Packages > Romantic Package",
+            ),
+            _Chunk(
+                id=third_id, title="Tara Angkor Hotel — Dining", section_path="Dining > Tong Tara"
+            ),
+        ]
+    )
+    service, _, _ = _service(repo)
+
+    reply = await service.answer(1, 2, "How much is the Romantic Package?")
+
+    assert reply.sources == [
+        "Tara Angkor Hotel — Packages — Packages > Romantic Package",
+        "Tara Angkor Hotel — Dining — Dining > Tong Tara",
+    ]
+    assert reply.chunk_ids == [first_id, second_id, third_id]
+
+
+async def test_title_without_section_uses_title_only_source_label() -> None:
+    chunk = _Chunk(id=uuid4(), title="Tara Angkor Hotel — Overview", section_path=None)
+    repo = _FakeRepo(chunks=[chunk])
+    service, _, _ = _service(repo)
+
+    reply = await service.answer(1, 2, "Where is the hotel?")
+
+    assert reply.sources == ["Tara Angkor Hotel — Overview"]
+
+
+async def test_answer_persists_user_and_assistant_messages_with_retrieved_chunk_ids() -> None:
+    chunk_ids = [uuid4(), uuid4()]
+    repo = _FakeRepo(
+        chunks=[
+            _Chunk(id=chunk_ids[0], title="Tara Angkor Hotel — Dining", section_path="Dining"),
+            _Chunk(id=chunk_ids[1], title="Tara Angkor Hotel — Dining", section_path="Dining"),
+        ],
+        conversation_id="conv-42",
+    )
+    service, _, llm = _service(repo)
+
+    reply = await service.answer(5, 6, "What time is breakfast?")
+
+    assert reply.chunk_ids == chunk_ids
+    assert repo.message_calls == [
+        {
+            "conversation_id": "conv-42",
+            "role": "user",
+            "content": "What time is breakfast?",
+            "retrieved_chunk_ids": None,
+        },
+        {
+            "conversation_id": "conv-42",
+            "role": "assistant",
+            "content": llm.answer,
+            "retrieved_chunk_ids": chunk_ids,
+        },
+    ]

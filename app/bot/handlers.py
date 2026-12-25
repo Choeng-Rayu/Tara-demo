@@ -1,0 +1,246 @@
+"""Telegram handlers for the Tara Angkor Hotel assistant."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+
+from telegram import Update
+from telegram.constants import ChatAction, ParseMode
+from telegram.error import BadRequest, TelegramError
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+
+from app.bot.formatting import split_and_format_html
+
+logger = logging.getLogger(__name__)
+
+MAX_TELEGRAM_MESSAGE_LENGTH = 4096
+RESPONSE_CHUNK_LENGTH = 3800
+TYPING_INTERVAL_SECONDS = 4.0
+
+HOTEL_EMAIL = "reservation@taraangkorhotel.com"
+HOTEL_PHONE = "+855 63 966 661"
+HOTEL_WEBSITE = "taraangkorhotel.com"
+
+START_TEXT = (
+    "👋 Welcome to the Tara Angkor Hotel assistant!\n"
+    "សូមស្វាគមន៍មកកាន់ជំនួយការ Tara Angkor Hotel!\n\n"
+    "Ask me anything about our rooms, packages, dining, spa, cooking class, and hotel services.\n"
+    "អ្នកអាចសួរខ្ញុំអំពីបន្ទប់ កញ្ចប់សេវាកម្ម ភោជនីយដ្ឋាន ស្ប៉ា ថ្នាក់ចម្អិនម្ហូប និងសេវាកម្មរបស់សណ្ឋាគារ។\n\n"
+    "For bookings, please contact our reservations team:\n"
+    f"📧 {HOTEL_EMAIL}\n"
+    f"📞 {HOTEL_PHONE}\n"
+    "សម្រាប់ការកក់បន្ទប់ សូមទាក់ទងផ្នែកកក់បន្ទប់តាមព័ត៌មានខាងលើ។"
+)
+
+HELP_TEXT = (
+    "🧭 How to use this assistant / របៀបប្រើប្រាស់ជំនួយការ\n\n"
+    "/start – Welcome message / សារស្វាគមន៍\n"
+    "/new – Clear conversation memory / សម្អាតការចងចាំសន្ទនា\n"
+    "/help – Show this help / បង្ហាញជំនួយនេះ\n\n"
+    "Just send a text question about rooms, packages, dining, spa, cooking class, "
+    "or hotel services.\n"
+    "គ្រាន់តែផ្ញើសំណួរជាអក្សរអំពីបន្ទប់ កញ្ចប់សេវាកម្ម ភោជនីយដ្ឋាន ស្ប៉ា ថ្នាក់ចម្អិនម្ហូប ឬសេវាកម្មរបស់សណ្ឋាគារ។\n\n"
+    "Contact / ទំនាក់ទំនង:\n"
+    f"📧 {HOTEL_EMAIL}\n"
+    f"📞 {HOTEL_PHONE}\n"
+    f"🌐 {HOTEL_WEBSITE}"
+)
+
+NEW_CHAT_TEXT = (
+    "🧹 Conversation memory cleared. You can start a new question.\n"
+    "បានសម្អាតការចងចាំសន្ទនារួចរាល់។ អ្នកអាចចាប់ផ្តើមសំណួរថ្មីបាន។"
+)
+
+RATE_LIMIT_TEXT = (
+    "⏳ You are sending messages too quickly. Please wait a moment and try again.\n"
+    "អ្នកផ្ញើសារលឿនពេក។ សូមរង់ចាំបន្តិច ហើយព្យាយាមម្តងទៀត។"
+)
+
+NON_TEXT_TEXT = (
+    "I can only read text messages right now. Please send your question as text.\n"
+    "ខ្ញុំអាចអានបានតែសារជាអក្សរប៉ុណ្ណោះ។ សូមផ្ញើសំណួររបស់អ្នកជាអក្សរ។"
+)
+
+ERROR_TEXT = (
+    "⚠️ Sorry, something went wrong while answering your question. Please try again in a moment.\n"
+    "សូមអភ័យទោស មានបញ្ហាបច្ចេកទេសក្នុងការឆ្លើយសំណួររបស់អ្នក។ សូមព្យាយាមម្តងទៀតបន្តិចទៀត។\n\n"
+    f"📧 {HOTEL_EMAIL} · 📞 {HOTEL_PHONE} · 🌐 {HOTEL_WEBSITE}"
+)
+
+
+class SlidingWindowRateLimiter:
+    """Async in-memory per-user sliding-window rate limiter."""
+
+    def __init__(self, max_requests: int, window_seconds: float = 60.0) -> None:
+        if max_requests < 1:
+            raise ValueError("max_requests must be positive")
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._requests: dict[int, deque[float]] = defaultdict(deque)
+        self._lock = asyncio.Lock()
+
+    async def allow(self, user_id: int) -> bool:
+        """Record a request for ``user_id`` and return whether it is allowed."""
+        async with self._lock:
+            now = time.monotonic()
+            cutoff = now - self.window_seconds
+            timestamps = self._requests[user_id]
+
+            while timestamps and timestamps[0] <= cutoff:
+                timestamps.popleft()
+
+            if len(timestamps) >= self.max_requests:
+                return False
+
+            timestamps.append(now)
+            return True
+
+    async def reset(self, user_id: int) -> None:
+        """Forget all recorded requests for ``user_id``."""
+        async with self._lock:
+            self._requests.pop(user_id, None)
+
+
+async def _typing_indicator(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
+    """Keep sending the typing action until cancelled."""
+    while True:
+        with contextlib.suppress(TelegramError):
+            await context.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+        await asyncio.sleep(TYPING_INTERVAL_SECONDS)
+
+
+def _plain_fallback(chunk: str, sources: list[str] | None) -> str:
+    """Build the plain-text fallback for one chunk."""
+    if sources:
+        cleaned = [source.strip() for source in sources if source and source.strip()]
+        if cleaned:
+            chunk = f"{chunk}\n\nSources: {', '.join(cleaned)}"
+    if len(chunk) > MAX_TELEGRAM_MESSAGE_LENGTH:
+        chunk = chunk[:MAX_TELEGRAM_MESSAGE_LENGTH]
+    return chunk
+
+
+async def send_safe_reply(message, text: str, sources: list[str] | None = None) -> None:
+    """Send a reply as HTML, splitting long text and falling back to plain text."""
+    if not text or not text.strip():
+        text = "I don't have an answer for that right now. Please contact the hotel for assistance."
+
+    html_chunks, plain_chunks = split_and_format_html(
+        text,
+        sources=sources,
+        max_length=RESPONSE_CHUNK_LENGTH,
+    )
+    last_index = len(html_chunks) - 1
+
+    for index, html_chunk in enumerate(html_chunks):
+        try:
+            await message.reply_text(html_chunk, parse_mode=ParseMode.HTML)
+        except BadRequest:
+            logger.warning("Telegram rejected HTML reply; falling back to plain text.")
+            fallback_sources = sources if index == last_index else None
+            await message.reply_text(
+                _plain_fallback(plain_chunks[index], fallback_sources),
+                parse_mode=None,
+            )
+
+
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if message is None:
+        return
+
+    logo_path = Path(__file__).resolve().parent / "assets" / "logo.png"
+    if logo_path.is_file():
+        try:
+            with open(logo_path, "rb") as photo_file:
+                await message.reply_photo(photo=photo_file, caption=START_TEXT)
+            return
+        except (TelegramError, OSError):
+            logger.warning("Failed to send /start logo; falling back to text.", exc_info=True)
+
+    await message.reply_text(START_TEXT)
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_message is None:
+        return
+    await update.effective_message.reply_text(HELP_TEXT)
+
+
+async def new_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if message is None or user is None or chat is None:
+        return
+
+    rag_service = context.application.bot_data["rag_service"]
+    await rag_service.reset_chat(user.id, chat.id)
+    await message.reply_text(NEW_CHAT_TEXT)
+
+
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if message is None or user is None or chat is None or message.text is None:
+        return
+
+    user_text = message.text.strip()
+    if not user_text:
+        return
+
+    rate_limiter: SlidingWindowRateLimiter = context.application.bot_data["rate_limiter"]
+    if not await rate_limiter.allow(user.id):
+        await message.reply_text(RATE_LIMIT_TEXT)
+        return
+
+    rag_service = context.application.bot_data["rag_service"]
+    typing_task = asyncio.create_task(_typing_indicator(context, chat.id))
+    try:
+        reply = await rag_service.answer(user.id, chat.id, user_text)
+        await send_safe_reply(message, reply.answer, sources=reply.sources)
+    except Exception:
+        logger.exception(
+            "Failed to answer message for user %s in chat %s", user.id, chat.id
+        )
+        with contextlib.suppress(TelegramError):
+            await message.reply_text(ERROR_TEXT)
+    finally:
+        typing_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await typing_task
+
+
+async def handle_non_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_message is None:
+        return
+    await update.effective_message.reply_text(NON_TEXT_TEXT)
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    logger.error(
+        "Unhandled Telegram update error",
+        exc_info=context.error,
+    )
+
+
+def register_handlers(application: Application) -> None:
+    """Register all command, message, and error handlers on the application."""
+    application.add_handler(CommandHandler("start", start_command))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler(["new", "reset"], new_chat_command))
+    application.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text)
+    )
+    application.add_handler(
+        MessageHandler(~filters.TEXT & ~filters.COMMAND, handle_non_text)
+    )
+    application.add_error_handler(error_handler)
