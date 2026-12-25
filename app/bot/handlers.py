@@ -285,13 +285,30 @@ def _is_staff_group(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> bool:
     return bool(staff_chat_id) and str(chat_id) == staff_chat_id
 
 
+_NON_PRIVATE_CHAT_TYPES = frozenset({"group", "supergroup", "channel"})
+
+
+def _should_ignore_chat(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat: Any | None,
+    message: Any | None = None,
+) -> bool:
+    """Ignore the staff group and any non-private group/supergroup/channel chat."""
+    resolved_chat = chat if chat is not None else getattr(message, "chat", None)
+    chat_type = str(getattr(resolved_chat, "type", "") or "").lower()
+    if chat_type in _NON_PRIVATE_CHAT_TYPES:
+        return True
+    chat_id = getattr(resolved_chat, "id", None)
+    return chat_id is not None and _is_staff_group(context, chat_id)
+
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
     if message is None or user is None or chat is None or message.text is None:
         return
-    if _is_staff_group(context, chat.id):
+    if _should_ignore_chat(context, chat, message):
         return
 
     user_text = message.text.strip()
@@ -397,12 +414,7 @@ async def handle_non_text(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if message is None:
         return
     chat = update.effective_chat
-    chat_id = (
-        chat.id
-        if chat is not None
-        else getattr(getattr(message, "chat", None), "id", None)
-    )
-    if chat_id is not None and _is_staff_group(context, chat_id):
+    if _should_ignore_chat(context, chat, message):
         return
     await message.reply_text(NON_TEXT_TEXT)
 
@@ -414,7 +426,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     chat = update.effective_chat
     if message is None or user is None or chat is None:
         return
-    if _is_staff_group(context, chat.id):
+    if _should_ignore_chat(context, chat, message):
         return
 
     media = message.voice or message.audio
@@ -560,6 +572,8 @@ def register_handlers(application: Application) -> None:
         MessageHandler((filters.VOICE | filters.AUDIO) & ~filters.COMMAND, handle_voice)
     )
     application.add_handler(
-        MessageHandler(~filters.TEXT & ~filters.COMMAND, handle_non_text)
+        MessageHandler(
+            ~filters.TEXT & ~filters.COMMAND & ~filters.StatusUpdate.ALL, handle_non_text
+        )
     )
     application.add_error_handler(error_handler)

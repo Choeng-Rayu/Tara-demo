@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from telegram import Chat, Message, Update, User
 from telegram.constants import ParseMode
+from telegram.ext import filters
 
 from app.bot.booking import (
     BookingSession,
@@ -25,8 +27,11 @@ from app.bot.handlers import (
     HOTEL_PHONE,
     START_TEXT,
     _is_staff_group,
+    _should_ignore_chat,
+    handle_non_text,
     handle_text,
     handle_voice,
+    register_handlers,
 )
 
 # ---------------------------------------------------------------------------
@@ -591,6 +596,115 @@ async def test_handle_voice_is_silent_inside_staff_group() -> None:
 
     assert message.replies == []
     assert context.bot.sent == []
+
+
+@pytest.mark.parametrize("chat_type", ["group", "supergroup", "channel"])
+def test_should_ignore_chat_rejects_non_private_chats_when_staff_id_empty(
+    chat_type: str,
+) -> None:
+    context = _handler_context("")
+    chat = SimpleNamespace(id=-1001234567890, type=chat_type)
+
+    assert _should_ignore_chat(context, chat) is True
+    assert _should_ignore_chat(context, None, SimpleNamespace(chat=chat)) is True
+
+
+@pytest.mark.parametrize("chat_type", ["group", "supergroup"])
+async def test_handle_non_text_is_silent_in_group_chats_when_staff_id_empty(
+    chat_type: str,
+) -> None:
+    context = _handler_context("")
+    chat_id = -1001234567890
+    message = _FakeMessage(chat_id)
+    chat = SimpleNamespace(id=chat_id, type=chat_type)
+    update = SimpleNamespace(
+        effective_message=message,
+        effective_user=_telegram_user(),
+        effective_chat=chat,
+    )
+
+    await handle_non_text(update, context)
+
+    assert message.replies == []
+    assert context.bot.sent == []
+
+
+async def test_handle_text_is_silent_in_group_chat_when_staff_id_empty() -> None:
+    context = _handler_context("")
+    chat_id = -1001234567890
+    message = _FakeMessage(chat_id, text="Hello, what is the room rate?")
+    update = SimpleNamespace(
+        effective_message=message,
+        effective_user=_telegram_user(),
+        effective_chat=SimpleNamespace(id=chat_id, type="group"),
+    )
+
+    await handle_text(update, context)
+
+    assert message.replies == []
+    assert context.bot.sent == []
+
+
+async def test_handle_voice_is_silent_in_group_chat_when_staff_id_empty() -> None:
+    context = _handler_context("")
+    chat_id = -1001234567890
+    message = _FakeMessage(chat_id, voice=SimpleNamespace())
+    update = SimpleNamespace(
+        effective_message=message,
+        effective_user=_telegram_user(),
+        effective_chat=SimpleNamespace(id=chat_id, type="group"),
+    )
+
+    await handle_voice(update, context)
+
+    assert message.replies == []
+    assert context.bot.sent == []
+
+
+class _RecordingApplication:
+    def __init__(self) -> None:
+        self.handlers: list[Any] = []
+        self.error_handlers: list[Any] = []
+
+    def add_handler(self, handler: Any) -> None:
+        self.handlers.append(handler)
+
+    def add_error_handler(self, handler: Any) -> None:
+        self.error_handlers.append(handler)
+
+
+def test_register_handlers_excludes_status_updates_from_non_text() -> None:
+    application = _RecordingApplication()
+    register_handlers(application)  # type: ignore[arg-type]
+
+    non_text_handlers = [
+        handler
+        for handler in application.handlers
+        if getattr(handler, "callback", None) is handle_non_text
+    ]
+    assert len(non_text_handlers) == 1
+    assert non_text_handlers[0].filters.check_update(
+        Update(
+            update_id=1,
+            message=Message(
+                message_id=1,
+                date=datetime.now(UTC),
+                chat=Chat(id=-1001234567890, type="supergroup"),
+                new_chat_members=[User(id=42, first_name="New", is_bot=False)],
+            ),
+        )
+    ) is False
+    assert filters.StatusUpdate.ALL.check_update(
+        Update(
+            update_id=2,
+            message=Message(
+                message_id=2,
+                date=datetime.now(UTC),
+                chat=Chat(id=-1001234567890, type="supergroup"),
+                new_chat_members=[User(id=42, first_name="New", is_bot=False)],
+            ),
+        )
+    ) is True
 
 
 # ---------------------------------------------------------------------------
