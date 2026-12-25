@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     rayucode_timeout_seconds: float = 45.0
     rayucode_max_retries: int = 3
 
+    voice_enabled: bool = True
+    rayucode_stt_model: str = "stt-smean"
+    rayucode_tts_model: str = ""
+    rayucode_tts_voice: str = "nova"
+    voice_max_duration_seconds: int = 120
+
     telegram_bot_token: SecretStr
     telegram_mode: Literal["polling", "webhook"] = "polling"
     telegram_webhook_url: str = ""

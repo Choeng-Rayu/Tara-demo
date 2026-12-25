@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import logging
 import time
 from collections import defaultdict, deque
 from pathlib import Path
+from typing import Any
 
 from telegram import Update
 from telegram.constants import ChatAction, ParseMode
@@ -31,7 +33,7 @@ from app.bot.booking import (
     start_booking_command,
     start_menu_keyboard,
 )
-from app.bot.formatting import split_and_format_html
+from app.bot.formatting import format_response_html, split_and_format_html
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +48,10 @@ HOTEL_WEBSITE = "taraangkorhotel.com"
 START_TEXT = (
     "👋 Welcome to the Tara Angkor Hotel assistant!\n"
     "សូមស្វាគមន៍មកកាន់ជំនួយការ Tara Angkor Hotel!\n\n"
-    "Ask me anything about our rooms, packages, dining, spa, cooking class, and hotel services.\n"
-    "អ្នកអាចសួរខ្ញុំអំពីបន្ទប់ កញ្ចប់សេវាកម្ម ភោជនីយដ្ឋាន ស្ប៉ា ថ្នាក់ចម្អិនម្ហូប និងសេវាកម្មរបស់សណ្ឋាគារ។\n\n"
+    "Ask me anything about our rooms, packages, dining, spa, cooking class, and hotel services — "
+    "by text or by voice note 🎙️\n"
+    "អ្នកអាចសួរខ្ញុំអំពីបន្ទប់ កញ្ចប់សេវាកម្ម ភោជនីយដ្ឋាន ស្ប៉ា ថ្នាក់ចម្អិនម្ហូប និងសេវាកម្មរបស់សណ្ឋាគារ "
+    "តាមរយៈអក្សរ ឬសារជាសំឡេង 🎙️\n\n"
     "For bookings, please contact our reservations team:\n"
     f"📧 {HOTEL_EMAIL}\n"
     f"📞 {HOTEL_PHONE}\n"
@@ -61,9 +65,10 @@ HELP_TEXT = (
     "/cancel – Cancel booking demo / បោះបង់ការសាកល្បងកក់\n"
     "/new – Clear conversation memory / សម្អាតការចងចាំសន្ទនា\n"
     "/help – Show this help / បង្ហាញជំនួយនេះ\n\n"
-    "Just send a text question about rooms, packages, dining, spa, cooking class, "
+    "Send a text question or a voice note about rooms, packages, dining, spa, cooking class, "
     "or hotel services.\n"
-    "គ្រាន់តែផ្ញើសំណួរជាអក្សរអំពីបន្ទប់ កញ្ចប់សេវាកម្ម ភោជនីយដ្ឋាន ស្ប៉ា ថ្នាក់ចម្អិនម្ហូប ឬសេវាកម្មរបស់សណ្ឋាគារ។\n\n"
+    "ផ្ញើសំណួរជាអក្សរ ឬសារជាសំឡេងអំពីបន្ទប់ កញ្ចប់សេវាកម្ម ភោជនីយដ្ឋាន ស្ប៉ា ថ្នាក់ចម្អិនម្ហូប "
+    "ឬសេវាកម្មរបស់សណ្ឋាគារ។\n\n"
     "Contact / ទំនាក់ទំនង:\n"
     f"📧 {HOTEL_EMAIL}\n"
     f"📞 {HOTEL_PHONE}\n"
@@ -81,8 +86,34 @@ RATE_LIMIT_TEXT = (
 )
 
 NON_TEXT_TEXT = (
-    "I can only read text messages right now. Please send your question as text.\n"
-    "ខ្ញុំអាចអានបានតែសារជាអក្សរប៉ុណ្ណោះ។ សូមផ្ញើសំណួររបស់អ្នកជាអក្សរ។"
+    "I can read text messages and listen to voice messages. Please send your question as text "
+    "or a voice note.\n"
+    "ខ្ញុំអាចអានសារជាអក្សរ និងស្តាប់សារជាសំឡេងបាន។ សូមផ្ញើសំណួររបស់អ្នកជាអក្សរ ឬជាសារសំឡេង។"
+)
+
+LISTENING_VOICE_TEXT = "🎧 Tara Angkor AI is listening to your voice..."
+
+VOICE_DISABLED_TEXT = (
+    "🎙️ Voice messages are currently disabled. Please send your question as text.\n"
+    "សារជាសំឡេងត្រូវបានបិទបណ្ដោះអាសន្ន។ សូមផ្ញើសំណួរជាអក្សរ។"
+)
+
+VOICE_TOO_LONG_TEXT = (
+    "⏳ That voice message is too long (max {max_seconds}s). Please send a shorter voice note "
+    "or type your question.\n"
+    "សារជាសំឡេងវែងពេក (អតិបរមា {max_seconds} វិនាទី)។ សូមផ្ញើសារខ្លីជាងនេះ ឬសរសេរជាអក្សរ។"
+)
+
+VOICE_UNCLEAR_TEXT = (
+    "🎙️ I couldn't hear that clearly. Please try sending your voice message again or type your "
+    "question.\n"
+    "ខ្ញុំមិនអាចស្តាប់បានច្បាស់ទេ។ សូមព្យាយាមផ្ញើសំឡេងម្តងទៀត ឬសរសេរជាអក្សរ។"
+)
+
+VOICE_ERROR_TEXT = (
+    "⚠️ Sorry, I couldn't process your voice message right now. Please try again or send a text "
+    "message.\n"
+    "សូមអភ័យទោស មិនអាចដំណើរការសារជាសំឡេងបានទេ។ សូមព្យាយាមម្តងទៀត ឬសរសេរជាអក្សរ។"
 )
 
 ERROR_TEXT = (
@@ -133,6 +164,14 @@ async def _typing_indicator(context: ContextTypes.DEFAULT_TYPE, chat_id: int) ->
         with contextlib.suppress(TelegramError):
             await context.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
         await asyncio.sleep(TYPING_INTERVAL_SECONDS)
+
+
+async def _delete_status_message(status_msg: Any) -> None:
+    """Delete a transient status message, ignoring Telegram failures."""
+    if status_msg is None:
+        return
+    with contextlib.suppress(TelegramError):
+        await status_msg.delete()
 
 
 def _plain_fallback(chunk: str, sources: list[str] | None) -> str:
@@ -336,6 +375,116 @@ async def handle_non_text(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await update.effective_message.reply_text(NON_TEXT_TEXT)
 
 
+async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Answer a voice or audio message by transcribing it and replying in kind."""
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if message is None or user is None or chat is None:
+        return
+
+    media = message.voice or message.audio
+    if media is None:
+        return
+
+    settings = context.application.bot_data.get("settings")
+    if settings is not None and not getattr(settings, "voice_enabled", True):
+        await message.reply_text(VOICE_DISABLED_TEXT)
+        return
+
+    audio_client = context.application.bot_data.get("audio_client")
+    if audio_client is None:
+        await message.reply_text(VOICE_DISABLED_TEXT)
+        return
+
+    rate_limiter: SlidingWindowRateLimiter = context.application.bot_data["rate_limiter"]
+    if not await rate_limiter.allow(user.id):
+        await message.reply_text(RATE_LIMIT_TEXT)
+        return
+
+    max_sec = int(getattr(settings, "voice_max_duration_seconds", 120))
+    if media.duration and media.duration > max_sec:
+        await message.reply_text(VOICE_TOO_LONG_TEXT.format(max_seconds=max_sec))
+        return
+
+    status_msg = await message.reply_text(LISTENING_VOICE_TEXT)
+    status_deleted = False
+    try:
+        tg_file = await media.get_file()
+        audio_bytes = bytes(await tg_file.download_as_bytearray())
+        filename = getattr(media, "file_name", None) or (
+            "voice.ogg" if message.voice else "audio.mp3"
+        )
+
+        transcript = await audio_client.transcribe(audio_bytes, filename=filename)
+
+        await _delete_status_message(status_msg)
+        status_deleted = True
+
+        if not transcript.strip():
+            await message.reply_text(VOICE_UNCLEAR_TEXT)
+            return
+
+        rag_service = context.application.bot_data["rag_service"]
+        typing_task = asyncio.create_task(_typing_indicator(context, chat.id))
+        try:
+            reply = await rag_service.answer(user.id, chat.id, transcript)
+        finally:
+            typing_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await typing_task
+
+        markup = (
+            booking_cta_keyboard()
+            if should_offer_booking_button(transcript, reply.answer)
+            else None
+        )
+        sources = (
+            reply.sources
+            if (settings and getattr(settings, "show_sources", False))
+            else None
+        )
+
+        speech_bytes = None
+        if audio_client.tts_model:
+            speech_bytes = await audio_client.synthesize(reply.answer, response_format="opus")
+
+        if speech_bytes:
+            voice_io = io.BytesIO(speech_bytes)
+            voice_io.name = "reply.ogg"
+            if len(reply.answer) <= 1024:
+                try:
+                    await message.reply_voice(
+                        voice=voice_io,
+                        caption=format_response_html(reply.answer, sources=sources),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=markup,
+                    )
+                    return
+                except BadRequest:
+                    logger.warning(
+                        "Telegram rejected voice caption; sending voice and text separately."
+                    )
+                    voice_io.seek(0)
+                    await message.reply_voice(voice=voice_io)
+            else:
+                await message.reply_voice(voice=voice_io)
+            await send_safe_reply(message, reply.answer, sources=sources, reply_markup=markup)
+            return
+
+        reply_text = f'🎙️ "{transcript}"\n\n{reply.answer}'
+        await send_safe_reply(message, reply_text, sources=sources, reply_markup=markup)
+    except Exception:
+        logger.exception(
+            "Failed to process voice message for user %s in chat %s", user.id, chat.id
+        )
+        with contextlib.suppress(TelegramError):
+            await message.reply_text(VOICE_ERROR_TEXT)
+    finally:
+        if not status_deleted:
+            await _delete_status_message(status_msg)
+
+
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     logger.error(
         "Unhandled Telegram update error",
@@ -358,6 +507,9 @@ def register_handlers(application: Application) -> None:
     )
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text)
+    )
+    application.add_handler(
+        MessageHandler((filters.VOICE | filters.AUDIO) & ~filters.COMMAND, handle_voice)
     )
     application.add_handler(
         MessageHandler(~filters.TEXT & ~filters.COMMAND, handle_non_text)

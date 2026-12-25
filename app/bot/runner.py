@@ -9,6 +9,7 @@ from telegram.ext import Application
 
 from app.bot.handlers import SlidingWindowRateLimiter, register_handlers
 from app.config import Settings
+from app.rag.audio import RayuCodeAudioClient
 from app.rag.service import RagService
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,11 @@ def build_telegram_application(settings: Settings, rag_service: RagService) -> A
     application.bot_data["rag_service"] = rag_service
     application.bot_data["settings"] = settings
     application.bot_data["booking_sessions"] = {}
+    application.bot_data["audio_client"] = (
+        RayuCodeAudioClient(settings)
+        if hasattr(settings, "rayucode_base_url") and hasattr(settings, "rayucode_api_key")
+        else None
+    )
     application.bot_data["rate_limiter"] = SlidingWindowRateLimiter(
         max_requests=getattr(settings, "telegram_rate_limit_per_minute", 20),
         window_seconds=getattr(settings, "rate_limit_window_seconds", 60.0),
@@ -93,4 +99,9 @@ async def stop_bot(application: Application) -> None:
         if application.running:
             await application.stop()
     finally:
-        await application.shutdown()
+        try:
+            audio_client = application.bot_data.get("audio_client")
+            if audio_client is not None:
+                await audio_client.close()
+        finally:
+            await application.shutdown()
