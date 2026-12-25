@@ -5,8 +5,12 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
+
+from app.rag.loaders import load_directory
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +34,49 @@ _EMPTY_KB_FALLBACK_KM = (
 def contains_khmer(text: str) -> bool:
     """Return ``True`` when ``text`` contains Khmer script characters."""
     return any("\u1780" <= char <= "\u17ff" for char in text)
+
+
+_FULL_KB_CACHE: dict[Path, tuple[tuple[tuple[str, int, int], ...], list[SimpleNamespace]]] = {}
+
+
+def load_full_kb_documents(kb_dir: str | Path) -> list[SimpleNamespace]:
+    """Return the whole guest-facing KB as answer-context documents.
+
+    Cached per directory and invalidated whenever a file's name, mtime or size
+    changes, so knowledge base edits reload on the next question.
+    """
+    target_dir = Path(kb_dir)
+    if not target_dir.is_dir():
+        return []
+
+    resolved = target_dir.resolve()
+    signature: list[tuple[str, int, int]] = []
+    for path in sorted(resolved.rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        signature.append((path.as_posix(), stat.st_mtime_ns, stat.st_size))
+
+    signature_key = tuple(signature)
+    cached = _FULL_KB_CACHE.get(resolved)
+    if cached is not None and cached[0] == signature_key:
+        return list(cached[1])
+
+    documents = [
+        SimpleNamespace(
+            id=None,
+            source_path=document.source_path,
+            title=document.title,
+            section_path="",
+            content=document.text,
+        )
+        for document in load_directory(target_dir, skip_readme=True)
+    ]
+    _FULL_KB_CACHE[resolved] = (signature_key, documents)
+    return list(documents)
 
 
 @dataclass
@@ -69,6 +116,21 @@ class RagService:
         conversation_id = getattr(conversation, "id", conversation)
         history_limit = int(getattr(self.settings, "rag_history_turns", DEFAULT_HISTORY_TURNS)) * 2
         history = await self.repo.get_recent_messages(conversation_id, limit=history_limit)
+
+        rag_mode = str(getattr(self.settings, "rag_mode", "hybrid") or "hybrid").strip().lower()
+        if rag_mode == "full_doc":
+            full_docs = load_full_kb_documents(
+                getattr(self.settings, "kb_dir", "data/knowledge_base")
+            )
+            if full_docs:
+                answer_text = await self.llm.generate_answer(user_text, full_docs, history)
+                await self._persist_turn(conversation_id, user_text, answer_text, [])
+                return RagReply(
+                    answer=answer_text,
+                    sources=_dedupe_sources(full_docs),
+                    chunk_ids=[],
+                    kb_empty=False,
+                )
 
         if await self.repo.count_chunks() == 0:
             answer_text = self._empty_kb_fallback(user_text)

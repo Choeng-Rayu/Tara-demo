@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     auto_ingest_on_startup: bool = False
     show_sources: bool = False
 
+    rag_mode: Literal["full_doc", "hybrid"] = "full_doc"
     rag_top_k: int = 8
     rag_history_turns: int = 6
     rag_min_score: float = 0.0

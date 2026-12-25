@@ -141,7 +141,8 @@ class RayuCodeLLM:
             }
         )
 
-        content = await self._complete(messages, temperature=0.25, max_tokens=800)
+        # Khmer Unicode needs roughly 2x the tokens per sentence versus English.
+        content = await self._complete(messages, temperature=0.25, max_tokens=1000)
         answer = content.strip()
         if not answer:
             raise RuntimeError("The language model returned an empty answer.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,7 +16,10 @@ from app.rag.service import (
     _dedupe_sources,
     _source_label,
     contains_khmer,
+    load_full_kb_documents,
 )
+
+KB_DIR = Path(__file__).resolve().parents[1] / "data" / "knowledge_base"
 
 CONTACT = "reservation@taraangkorhotel.com or +855 63 966 661"
 
@@ -121,12 +125,13 @@ class _FakeLLM:
         return self.answer
 
 
-def _settings() -> SimpleNamespace:
+def _settings(**overrides: Any) -> SimpleNamespace:
     return SimpleNamespace(
         rag_history_turns=4,
         rag_top_k=6,
         rag_min_score=0.25,
         hotel_contact_fallback=CONTACT,
+        **overrides,
     )
 
 
@@ -134,10 +139,12 @@ def _service(
     repo: _FakeRepo,
     embedder: _FakeEmbedder | None = None,
     llm: _FakeLLM | None = None,
+    settings: SimpleNamespace | None = None,
 ) -> tuple[RagService, _FakeEmbedder, _FakeLLM]:
     embedder = embedder or _FakeEmbedder()
     llm = llm or _FakeLLM()
-    service = RagService(repo=repo, embedder=embedder, llm=llm, settings=_settings())
+    settings = settings or _settings()
+    service = RagService(repo=repo, embedder=embedder, llm=llm, settings=settings)
     return service, embedder, llm
 
 
@@ -343,3 +350,69 @@ async def test_answer_persists_user_and_assistant_messages_with_retrieved_chunk_
             "retrieved_chunk_ids": chunk_ids,
         },
     ]
+
+
+def test_load_full_kb_documents_loads_guest_facing_files_only() -> None:
+    documents = load_full_kb_documents(KB_DIR)
+
+    source_paths = [document.source_path for document in documents]
+    assert len(documents) == 6
+    assert all(Path(path).name[:2] in {f"0{i}" for i in range(1, 7)} for path in source_paths)
+    assert all(path.endswith(".md") for path in source_paths)
+    assert not any("readme" in path.lower() for path in source_paths)
+    assert not any("internal_team_notes" in path.lower() for path in source_paths)
+
+    combined = "\n".join(document.content for document in documents)
+    assert "6:00 to 10:00" in combined
+    assert "$447" in combined
+
+    first = documents[0]
+    assert first.id is None
+    assert first.section_path == ""
+    assert first.title
+    assert first.content
+
+
+async def test_full_doc_mode_skips_retrieval_and_sends_all_documents() -> None:
+    repo = _FakeRepo(chunk_count=0, history=[SimpleNamespace(role="user", content="hi")])
+    service, embedder, llm = _service(
+        repo, settings=_settings(rag_mode="full_doc", kb_dir=str(KB_DIR))
+    )
+
+    reply = await service.answer(3, 4, "What time is breakfast?")
+
+    assert reply.answer == llm.answer
+    assert reply.kb_empty is False
+    assert reply.chunk_ids == []
+    assert reply.sources
+    assert llm.rewrite_calls == []
+    assert embedder.queries == []
+    assert repo.search_calls == []
+    assert len(llm.answer_calls) == 1
+    assert llm.answer_calls[0]["question"] == "What time is breakfast?"
+    assert llm.answer_calls[0]["history"] == repo.history
+    assert len(llm.answer_calls[0]["chunks"]) == 6
+    assert [call["role"] for call in repo.message_calls] == ["user", "assistant"]
+    assert repo.message_calls[0]["retrieved_chunk_ids"] is None
+    assert repo.message_calls[1]["retrieved_chunk_ids"] == []
+    assert repo.message_calls[1]["content"] == reply.answer
+
+
+async def test_hybrid_mode_still_runs_retrieval_path() -> None:
+    chunk = _Chunk(
+        id=uuid4(), title="Tara Angkor Hotel — Dining", section_path="Dining > Tong Tara"
+    )
+    repo = _FakeRepo(chunks=[chunk])
+    service, embedder, llm = _service(
+        repo, settings=_settings(rag_mode="hybrid", kb_dir=str(KB_DIR))
+    )
+
+    reply = await service.answer(3, 4, "What time is breakfast?")
+
+    assert llm.rewrite_calls
+    assert embedder.queries
+    assert repo.search_calls
+    assert len(llm.answer_calls) == 1
+    assert llm.answer_calls[0]["chunks"] == [chunk]
+    assert reply.chunk_ids == [chunk.id]
+    assert reply.kb_empty is False
