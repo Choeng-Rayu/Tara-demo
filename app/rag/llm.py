@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -11,6 +12,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY_MESSAGES = 6
+_FOLLOW_UP_RE = re.compile(
+    r"\b(?:it|its|that|those|these|this one|them|they|there|he|she|above|previous|"
+    r"same|other|also|too|else|more|what about|how about)\b",
+    re.IGNORECASE,
+)
+_KHMER_FOLLOW_UP_MARKERS = ("វា", "នោះ", "ចុះ", "ផង", "ទៀត", "ដដែល", "មួយណា")
 
 _SYSTEM_PROMPT_TEMPLATE = """\
 You are the warm, friendly and polished Customer Support Concierge for Tara Angkor Hotel, a
@@ -33,6 +40,10 @@ STRICT SCOPE GUARD
 LANGUAGE
 - Reply in the SAME language the guest used: Khmer if they wrote Khmer, English if they wrote
   English, and match any other language they use.
+- The reference excerpts inside <context> are written in English. When the guest writes in
+  Khmer (or another language), carefully translate/match their meaning against <context> so
+  Khmer and English guests always receive the exact same facts, prices, and hours. Never say
+  you lack information if the answer is present in <context>.
 
 GROUNDING
 - Use ONLY facts found inside <context>.
@@ -92,7 +103,7 @@ class RayuCodeLLM:
             return question
 
         trimmed_history = _recent_history(history)
-        if not trimmed_history:
+        if not trimmed_history or not needs_query_rewrite(question):
             return question
 
         messages: list[dict[str, str]] = [{"role": "system", "content": _REWRITE_PROMPT}]
@@ -100,7 +111,7 @@ class RayuCodeLLM:
         messages.append({"role": "user", "content": question})
 
         try:
-            content = await self._complete(messages, temperature=0.0)
+            content = await self._complete(messages, temperature=0.0, max_tokens=120)
         except Exception:
             logger.warning("Query rewrite failed; falling back to the original question.")
             return question
@@ -130,17 +141,27 @@ class RayuCodeLLM:
             }
         )
 
-        content = await self._complete(messages, temperature=0.25)
+        content = await self._complete(messages, temperature=0.25, max_tokens=800)
         answer = content.strip()
         if not answer:
             raise RuntimeError("The language model returned an empty answer.")
         return answer
 
-    async def _complete(self, messages: list[dict[str, str]], *, temperature: float) -> str:
+    async def _complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        max_tokens: int | None = None,
+    ) -> str:
+        kwargs: dict[str, Any] = {}
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
         response = await self._client.chat.completions.create(
             model=self._model,
             messages=messages,  # type: ignore[arg-type]
             temperature=temperature,
+            **kwargs,
         )
         if not response.choices:
             return ""
@@ -168,6 +189,18 @@ class RayuCodeLLM:
 
     async def close(self) -> None:
         await self._client.close()
+
+
+def needs_query_rewrite(question: str) -> bool:
+    """Return whether a follow-up question needs history-aware rewriting."""
+    trimmed = question.strip()
+    if not trimmed:
+        return False
+    if len(trimmed.split()) <= 3:
+        return True
+    if _FOLLOW_UP_RE.search(trimmed):
+        return True
+    return any(marker in trimmed for marker in _KHMER_FOLLOW_UP_MARKERS)
 
 
 def _recent_history(history: list[Any]) -> list[dict[str, str]]:

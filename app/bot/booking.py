@@ -15,6 +15,7 @@ import string
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -528,18 +529,94 @@ def render_summary_html(session: BookingSession) -> str:
     return "\n".join(lines)
 
 
-def render_receipt_html(session: BookingSession, reference: str) -> str:
+def render_receipt_html(
+    session: BookingSession, reference: str, *, forwarded: bool = False
+) -> str:
     """Render the final demo receipt card."""
     summary = render_summary_html(session)
-    return (
-        f"{summary}\n\n"
-        f"🧾 <b>Demo reference:</b> <code>{html.escape(reference)}</code>\n\n"
-        f"<b>To make it real, contact Reservations:</b>\n"
-        f"• 📧 {html.escape(CONTACT_EMAIL)}\n"
-        f"• 📞 {html.escape(CONTACT_PHONE)}\n"
-        f"• 🌐 {html.escape(WEBSITE)}\n\n"
-        f"<i>This demo request was not sent anywhere.</i>"
+    lines = [
+        summary,
+        "",
+        f"🧾 <b>Demo reference:</b> <code>{html.escape(reference)}</code>",
+        "",
+        "<b>To make it real, contact Reservations:</b>",
+        f"• 📧 {html.escape(CONTACT_EMAIL)}",
+        f"• 📞 {html.escape(CONTACT_PHONE)}",
+        f"• 🌐 {html.escape(WEBSITE)}",
+    ]
+    if not forwarded:
+        lines.extend(["", "<i>This demo request was not sent anywhere.</i>"])
+
+    return "\n".join(lines)
+
+
+def _render_telegram_user_html(user: Any | None) -> str:
+    """Render the requesting Telegram user without trusting any of its fields."""
+    if user is None:
+        return ""
+
+    full_name = " ".join(
+        part
+        for part in (
+            (getattr(user, "first_name", "") or "").strip(),
+            (getattr(user, "last_name", "") or "").strip(),
+        )
+        if part
     )
+    username = (getattr(user, "username", "") or "").strip().lstrip("@")
+    user_id = getattr(user, "id", None)
+
+    parts: list[str] = []
+    if full_name:
+        parts.append(html.escape(full_name))
+    if username:
+        parts.append(f"(@{html.escape(username)})")
+    if not parts and user_id is not None:
+        parts.append(f"ID {html.escape(str(user_id))}")
+    return " ".join(parts) or "—"
+
+
+def render_staff_notification_html(
+    session: BookingSession, reference: str, user: Any | None = None
+) -> str:
+    """Render the HTML card posted to the Reservations staff group."""
+    selection_name = html.escape(session.selection_name or "—")
+    price_label = html.escape(session.price_label or ROOM_PRICE_LABEL)
+    guests_label = html.escape(session.guests_label or "—")
+    guest_name = html.escape(session.guest_name or "Guest")
+    contact = html.escape(session.contact or "Not provided")
+    special_request = html.escape(session.special_request or "None")
+
+    check_in = (
+        session.check_in_date.strftime("%d %b %Y")
+        if session.check_in_date is not None
+        else "—"
+    )
+    if session.check_in_date is not None and session.nights > 0:
+        check_out = (session.check_in_date + timedelta(days=session.nights)).strftime(
+            "%d %b %Y"
+        )
+        nights_label = f"{session.nights} {'night' if session.nights == 1 else 'nights'}"
+    else:
+        check_out = "—"
+        nights_label = f"{session.nights} night(s)"
+
+    lines = [
+        "🔔 <b>New Demo Booking Request</b>",
+        "",
+        f"🧾 <b>Reference:</b> <code>{html.escape(reference)}</code>",
+        f"🛏️ <b>Room / Package:</b> {selection_name} ({price_label})",
+        f"📅 <b>Check-in → Check-out:</b> {check_in} → {check_out} ({nights_label})",
+        f"👥 <b>Guests:</b> {guests_label}",
+        f"🧑 <b>Guest Name:</b> {guest_name}",
+        f"📞 <b>Contact:</b> {contact}",
+        f"📝 <b>Special Request:</b> {special_request}",
+    ]
+    telegram_user = _render_telegram_user_html(user)
+    if telegram_user:
+        lines.append(f"💬 <b>Telegram User:</b> {telegram_user}")
+    lines.extend(["", "<i>ℹ️ Demo request sent from Tara Angkor AI assistant.</i>"])
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +697,37 @@ async def _deliver_callback(
         if "not modified" in str(exc).lower():
             return
         raise
+
+
+async def _notify_staff_group(
+    query: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    session: BookingSession,
+    reference: str,
+) -> bool:
+    """Post the demo booking card to the Reservations group when configured."""
+    settings = _bot_data(context).get("settings")
+    chat_id = str(getattr(settings, "booking_staff_chat_id", "") or "").strip()
+    if not chat_id:
+        return False
+
+    text = render_staff_notification_html(
+        session, reference, getattr(query, "from_user", None)
+    )
+    try:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.warning(
+            "Failed to notify staff group about demo booking %s.",
+            reference,
+            exc_info=True,
+        )
+        return False
+    return True
 
 
 def _after_date_prompt(session: BookingSession) -> tuple[str, InlineKeyboardMarkup]:
@@ -1019,7 +1127,14 @@ async def _confirm_booking(
                 exc_info=True,
             )
 
-    receipt = render_receipt_html(session, reference)
+    notified = await _notify_staff_group(query, context, session, reference)
+
+    receipt = render_receipt_html(session, reference, forwarded=notified)
+    if notified:
+        receipt = (
+            f"{receipt}\n\n"
+            "📨 <i>Your demo request has been forwarded to our Reservations team group.</i>"
+        )
     clear_booking_session(_bot_data(context), session.user_id, session.chat_id)
     await _deliver_callback(query, receipt, receipt_keyboard())
 

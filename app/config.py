@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     telegram_webhook_url: str = ""
     telegram_webhook_secret: str = ""
     telegram_rate_limit_per_minute: int = 20
+    booking_staff_chat_id: str = ""
 
     embedding_provider: Literal["local", "openai"] = "local"
     embedding_model: str = "intfloat/multilingual-e5-small"
@@ -57,7 +58,7 @@ class Settings(BaseSettings):
     auto_ingest_on_startup: bool = False
     show_sources: bool = False
 
-    rag_top_k: int = 6
+    rag_top_k: int = 8
     rag_history_turns: int = 6
     rag_min_score: float = 0.0
     chunk_size_chars: int = 1000

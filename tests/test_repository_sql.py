@@ -20,7 +20,12 @@ from app.db.migrations import (  # noqa: E402
     render_migration_sql,
     split_sql_statements,
 )
-from app.db.repository import ChunkInput, Repository, vector_literal  # noqa: E402
+from app.db.repository import (  # noqa: E402
+    ChunkInput,
+    Repository,
+    build_fts_or_query,
+    vector_literal,
+)
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
 INITIAL_MIGRATION = ROOT / "app" / "db" / "migrations" / "001_init.sql"
@@ -29,6 +34,28 @@ INITIAL_MIGRATION = ROOT / "app" / "db" / "migrations" / "001_init.sql"
 def test_vector_literal_formats_floats() -> None:
     assert vector_literal([0.5, -1, 2.25]) == "[0.5,-1.0,2.25]"
     assert vector_literal((1,)) == "[1.0]"
+
+
+def test_build_fts_or_query_drops_question_fillers_and_ors_terms() -> None:
+    assert build_fts_or_query("What time is breakfast?") == "time | breakfast"
+    assert build_fts_or_query("") == ""
+    assert build_fts_or_query("what is the and for?") == ""
+
+
+def test_build_fts_or_query_dedupes_and_caps_tokens() -> None:
+    assert build_fts_or_query("breakfast breakfast BREAKFAST time") == "breakfast | time"
+    many = " ".join(f"word{index}" for index in range(20))
+    assert build_fts_or_query(many).split(" | ")[:12] == [
+        f"word{index}" for index in range(12)
+    ]
+    assert len(build_fts_or_query(many).split(" | ")) == 12
+
+
+def test_build_fts_or_query_emits_only_safe_tsquery_tokens() -> None:
+    query = build_fts_or_query("breakfast & (pool | spa) ! : * ' \" ; -- DROP TABLE")
+    for token in query.split(" | "):
+        if token:
+            assert token.isalnum() or token.replace("_", "").isalnum()
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])

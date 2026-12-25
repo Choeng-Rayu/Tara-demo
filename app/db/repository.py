@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -20,12 +21,75 @@ logger = logging.getLogger(__name__)
 _MESSAGE_ROLES = ("user", "assistant")
 RRF_K = 60.0
 TRGM_MIN_SIMILARITY = 0.12
+_WORD_RE = re.compile(r"[\w]+")
+_FTS_MAX_TOKENS = 12
+_FTS_STOP_WORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "are",
+        "but",
+        "not",
+        "you",
+        "your",
+        "our",
+        "can",
+        "has",
+        "had",
+        "was",
+        "were",
+        "will",
+        "with",
+        "this",
+        "that",
+        "from",
+        "have",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "how",
+        "why",
+        "does",
+        "did",
+        "is",
+        "in",
+        "on",
+        "at",
+        "to",
+        "of",
+        "it",
+        "my",
+        "we",
+        "me",
+        "do",
+        "be",
+        "or",
+        "an",
+        "as",
+        "by",
+        "if",
+        "so",
+        "no",
+        "up",
+        "about",
+        "please",
+        "tell",
+        "very",
+        "just",
+    }
+)
 
 _HYBRID_SEARCH_SQL = """
 WITH q AS (
     SELECT
         %s::vector AS query_embedding,
-        plainto_tsquery('simple', %s) AS query_ts,
+        CASE
+            WHEN %s = '' THEN NULL::tsquery
+            ELSE to_tsquery('simple', %s)
+        END AS query_ts,
         %s::text AS query_text,
         %s::double precision AS min_vector_score
 ),
@@ -51,7 +115,7 @@ fts_ranked AS (
         ) AS rnk
     FROM chunks AS c
     CROSS JOIN q
-    WHERE q.query_ts @@ c.tsv
+    WHERE q.query_ts IS NOT NULL AND q.query_ts @@ c.tsv
     ORDER BY ts_rank_cd(c.tsv, q.query_ts) DESC, c.id ASC
     LIMIT %s
 ),
@@ -119,6 +183,31 @@ JOIN documents AS d ON d.id = c.document_id
 ORDER BY f.score DESC, f.vector_score DESC, c.id ASC
 LIMIT %s
 """
+
+
+def build_fts_or_query(text: str) -> str:
+    r"""Build a safe OR-based tsquery string from free-form guest text.
+
+    ``plainto_tsquery`` ANDs every term, so a question like
+    "What time is breakfast?" becomes ``what & time & is & breakfast`` and
+    matches nothing. Dropping question/grammar fillers and joining the remaining
+    ``\w+`` tokens with ``|`` keeps full-text search inclusive while remaining
+    safe for ``to_tsquery('simple', %s)`` because tokens cannot contain tsquery
+    operators.
+    """
+    if not text:
+        return ""
+
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for token in _WORD_RE.findall(text.lower()):
+        if len(token) < 2 or token in _FTS_STOP_WORDS or token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+        if len(tokens) >= _FTS_MAX_TOKENS:
+            break
+    return " | ".join(tokens)
 
 
 def vector_literal(values: Sequence[float]) -> str:
@@ -566,6 +655,7 @@ class Repository:
 
         vector = vector_literal(query_embedding)
         text = query_text or ""
+        fts_query = build_fts_or_query(text)
         candidate_limit = max(top_k * 4, 20)
 
         async with self._pool.connection() as conn:
@@ -573,7 +663,8 @@ class Repository:
                 _HYBRID_SEARCH_SQL,
                 (
                     vector,
-                    text,
+                    fts_query,
+                    fts_query,
                     text,
                     min_score,
                     candidate_limit,
