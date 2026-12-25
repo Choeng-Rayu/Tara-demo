@@ -45,7 +45,7 @@ async def _verify_embeddings(repo: Repository, embedder: object) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    configure_logging(settings.log_level)
+    configure_logging(settings.log_level, settings.log_format)
 
     app.state.settings = settings
     app.state.ready = False
@@ -72,7 +72,7 @@ async def lifespan(app: FastAPI):
 
         if settings.auto_ingest_on_startup:
             try:
-                report = await ingest_directory(repo, embedder, settings)
+                report = await ingest_directory(repo, embedder, settings, prune=True)
                 logger.info("Auto-ingest report: %s", report)
             except FileNotFoundError:
                 logger.warning(

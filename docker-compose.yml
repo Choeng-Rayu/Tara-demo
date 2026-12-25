@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tara_hotel}
       POSTGRES_USER: ${POSTGRES_USER:-tara}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tara}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,28 +21,39 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://tara:tara@postgres:5432/tara_hotel}
-      RAYUCODE_API_KEY: ${RAYUCODE_API_KEY}
-      RAYUCODE_BASE_URL: ${RAYUCODE_BASE_URL:-https://api.rayucode.com/v1}
-      RAYUCODE_MODEL: ${RAYUCODE_MODEL:-rayu/gemini-helium}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-tara}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-tara_hotel}}
+      RAYUCODE_API_KEY: ${RAYUCODE_API_KEY:?RAYUCODE_API_KEY is required}
+      RAYUCODE_BASE_URL: ${RAYUCODE_BASE_URL:-https://gateway.rayucode.com/v1}
+      RAYUCODE_MODEL: ${RAYUCODE_MODEL:-gpt-6-luna}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
       TELEGRAM_MODE: ${TELEGRAM_MODE:-polling}
       TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_RATE_LIMIT_PER_MINUTE: ${TELEGRAM_RATE_LIMIT_PER_MINUTE:-20}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-multilingual-e5-small}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-small}
       EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-384}
-      KB_DIRECTORY: ${KB_DIRECTORY:-data/knowledge_base}
+      EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      KB_DIR: ${KB_DIR:-data/knowledge_base}
       AUTO_INGEST_ON_STARTUP: ${AUTO_INGEST_ON_STARTUP:-true}
-      CHUNK_SIZE: ${CHUNK_SIZE:-900}
-      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-150}
-      APP_NAME: ${APP_NAME:-Tara Angkor Hotel Assistant}
+      CHUNK_SIZE_CHARS: ${CHUNK_SIZE_CHARS:-1000}
+      CHUNK_OVERLAP_CHARS: ${CHUNK_OVERLAP_CHARS:-150}
+      RAG_TOP_K: ${RAG_TOP_K:-6}
+      RAG_HISTORY_TURNS: ${RAG_HISTORY_TURNS:-6}
+      HOTEL_NAME: ${HOTEL_NAME:-Tara Angkor Hotel}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    ports:
-      - "${APP_PORT:-8000}:8000"
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    expose:
+      - "8000"
     volumes:
       - fastembed_cache:/app/.cache/fastembed
-      - ./data/knowledge_base:/app/data/knowledge_base:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     restart: unless-stopped
 
 volumes:

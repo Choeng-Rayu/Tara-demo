@@ -28,7 +28,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         dest="kb_dir",
         type=Path,
         default=None,
-        help="Knowledge base directory (defaults to KB_DIRECTORY from settings).",
+        help="Knowledge base directory (defaults to KB_DIR from settings).",
     )
     parser.add_argument(
         "--prune",

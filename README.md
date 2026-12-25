@@ -15,17 +15,19 @@ python-telegram-bot (polling or webhook)
      │  app/bot/handlers.py  (rate limit, typing indicator, safe HTML replies)
      ▼
 RagService  (app/rag/service.py)
-     ├── Embedder (fastembed multilingual-e5-small, or OpenAI embeddings)
+     ├── Embedder (fastembed intfloat/multilingual-e5-small, or OpenAI embeddings)
      ├── PostgreSQL + pgvector   (chunks, embeddings, chat history)
      └── RayuCodeLLM (OpenAI-compatible chat completions)
 ```
 
 - **FastAPI** (`app/main.py`) exposes `/health`, `/ready`, and `/webhook/telegram`
   and owns the application lifespan (DB pool, migrations, embedder warm-up,
-  optional auto-ingest, Telegram app start/stop).
-- **Knowledge base** lives in `data/knowledge_base/` (PDF/DOCX/Markdown/TXT).
+  optional auto-ingest with pruning, Telegram app start/stop).
+- **Knowledge base** lives in `data/knowledge_base/` (PDF/DOCX/Markdown/TXT) and is
+  baked into the Docker image so redeploys are self-contained.
 - **Docker Compose** runs `postgres` (pgvector) and `bot` together and is
-  Coolify-friendly.
+  Coolify-native: the bot port is `expose`d internally only (no host port 8000
+  conflict with Coolify's dashboard).
 
 ## Security
 
@@ -41,7 +43,7 @@ Internal team notes live under `docs/` and are excluded from the Docker image by
 
 ```bash
 cp .env.example .env
-# Edit .env and set TELEGRAM_BOT_TOKEN and RAYUCODE_API_KEY
+# Edit .env: set TELEGRAM_BOT_TOKEN, RAYUCODE_API_KEY and a strong POSTGRES_PASSWORD
 docker compose up --build
 ```
 
@@ -49,8 +51,8 @@ The bot starts in `polling` mode and auto-ingests `data/knowledge_base/` on firs
 boot (`AUTO_INGEST_ON_STARTUP=true`). Useful commands:
 
 ```bash
-# Re-ingest the knowledge base manually
-docker compose exec bot python -m scripts.ingest
+# Re-ingest the knowledge base manually (prune removes deleted files)
+docker compose exec bot python -m scripts.ingest --prune
 
 # Run a quick retrieval/answer evaluation
 docker compose exec bot python -m scripts.eval_rag
@@ -65,35 +67,54 @@ Health checks: `GET http://localhost:8000/health` (liveness) and `GET /ready`
 ## Replacing the hotel documents
 
 - Drop new PDF / DOCX / Markdown / TXT files into `data/knowledge_base/` and
-  remove outdated ones.
+  remove outdated ones; the startup auto-ingest now prunes documents whose files
+  are gone.
 - **Do not** put Part 2 or internal team notes in the knowledge base. Those belong
   in `docs/` and are never ingested nor shipped in the image.
-- Restart the stack (or re-run `python -m scripts.ingest`) to refresh the index.
+- Restart the stack (or re-run `python -m scripts.ingest --prune`) to refresh the index.
 - Changing the embedding model or provider requires a re-ingest; the app verifies
   embedding compatibility against stored metadata.
 
-## Coolify deployment (Docker Compose)
+## Coolify Deployment Guide
 
-1. Create a new Coolify resource → **Docker Compose** from this repository.
-2. Coolify reads `docker-compose.yml` (services `postgres` and `bot`).
-3. Set environment variables in Coolify (at minimum):
-   - `TELEGRAM_BOT_TOKEN`
-   - `RAYUCODE_API_KEY` (`your_rayucode_api_key_here` is only a placeholder)
-   - `RAYUCODE_BASE_URL`, `RAYUCODE_MODEL`
-   - `EMBEDDING_PROVIDER=local`, `EMBEDDING_MODEL=multilingual-e5-small`,
-     `EMBEDDING_DIMENSION=384`
-   - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
-   - `DATABASE_URL` pointing at the `postgres` service
-   - `AUTO_INGEST_ON_STARTUP=true` for first boot
-4. Deploy. The named volumes `pg_data` and `fastembed_cache` persist the database
-   and the downloaded embedding model across redeploys.
-5. **Switch to webhook (recommended for production):**
-   - Assign an HTTPS domain to the `bot` service in Coolify.
+1. **Create the resource.** In Coolify: **Resource → Docker Compose**, point it at
+   this repository and select `docker-compose.yml`. No `APP_PORT` or host port
+   mapping is needed — the `bot` service exposes port `8000` internally only.
+2. **Set the required environment variables** (Coolify → Environment Variables).
+   Only three are required to go live immediately:
+   - `RAYUCODE_API_KEY` — your RayuCode API key
+   - `TELEGRAM_BOT_TOKEN` — token from @BotFather
+   - `POSTGRES_PASSWORD` — a strong password (do not keep `change_me_strong_password`)
+
+   `DATABASE_URL` auto-wires to `postgres:5432` from `POSTGRES_USER` /
+   `POSTGRES_PASSWORD` / `POSTGRES_DB`, so you do **not** need to set it manually.
+   Everything else has production defaults in `docker-compose.yml`
+   (`RAYUCODE_BASE_URL=https://gateway.rayucode.com/v1`, `RAYUCODE_MODEL=gpt-6-luna`,
+   `EMBEDDING_PROVIDER=local`, `EMBEDDING_MODEL=intfloat/multilingual-e5-small`,
+   `EMBEDDING_DIMENSION=384`, `KB_DIR=data/knowledge_base`,
+   `AUTO_INGEST_ON_STARTUP=true`, `LOG_FORMAT=json`).
+3. **Deploy.** On first boot the bot downloads the ONNX embedding model into the
+   named volume `fastembed_cache`, runs migrations, auto-ingests
+   `data/knowledge_base/` (baked into the image) and connects to Telegram. The
+   healthcheck allows a 120s start period for this. `pg_data` and
+   `fastembed_cache` persist across redeploys.
+4. **Use webhook mode (recommended for production):**
+   - In Coolify, attach an HTTPS domain to the **`bot`** service and point it at
+     port **`8000`**. The port is exposed internally only, so there is zero host
+     port 8000 conflict with Coolify's own dashboard; Coolify's Traefik/Caddy
+     proxy routes straight to it.
    - Set `TELEGRAM_MODE=webhook`.
-   - Set `TELEGRAM_WEBHOOK_URL=https://<your-domain>/webhook/telegram`.
-   - Set `TELEGRAM_WEBHOOK_SECRET` to a random string; Telegram echoes it in the
+   - Set `TELEGRAM_WEBHOOK_URL=https://<your-domain>/webhook/telegram`
+     (a bare domain or trailing slash is normalized automatically).
+   - Set `TELEGRAM_WEBHOOK_SECRET=<random-secret>`; Telegram echoes it in the
      `X-Telegram-Bot-Api-Secret-Token` header and the app rejects mismatches with
-     `403`. Unset/invalid secret or wrong mode returns `404` on the webhook route.
+     `403`. Wrong mode or unset URL returns `404` on the webhook route.
+5. **Polling mode (default).** Leave `TELEGRAM_MODE=polling` and no domain is
+   needed. On startup the bot clears any leftover webhook before polling, so
+   switching back from webhook mode never fails with Telegram `409 Conflict`.
+   > ⚠️ **Never run a local `polling` instance at the same time as Coolify
+   > `polling`** — Telegram allows only one polling consumer per bot token and
+   > the second one will fail with `409 Conflict`.
 6. After first boot completes ingestion, you may set
    `AUTO_INGEST_ON_STARTUP=false` to speed up restarts.
 
@@ -101,12 +122,12 @@ Health checks: `GET http://localhost:8000/health` (liveness) and `GET /ready`
 
 | Provider | `EMBEDDING_PROVIDER` | `EMBEDDING_MODEL` | `EMBEDDING_DIMENSION` |
 | --- | --- | --- | --- |
-| Local (no API cost, fast) | `local` | `multilingual-e5-small` | `384` |
+| Local (no API cost, fast) | `local` | `intfloat/multilingual-e5-small` | `384` |
 | OpenAI API | `openai` | `text-embedding-3-small` | `1536` |
 
-After switching providers or models you must re-ingest (`python -m scripts.ingest`)
-so the stored vectors match the new dimension. The app checks compatibility on
-startup and warns/fails clearly if they disagree.
+After switching providers or models you must re-ingest (`python -m scripts.ingest
+--rebuild`) so the stored vectors match the new dimension. The app checks
+compatibility on startup and warns/fails clearly if they disagree.
 
 ## Running tests
 
@@ -119,18 +140,27 @@ pytest -v
 
 See `.env.example` for the full, documented list. Highlights:
 
-| Variable | Purpose |
-| --- | --- |
-| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
-| `TELEGRAM_MODE` | `polling` or `webhook` |
-| `TELEGRAM_WEBHOOK_URL` | Public HTTPS webhook URL (webhook mode) |
-| `TELEGRAM_WEBHOOK_SECRET` | Shared secret for webhook header verification |
-| `DATABASE_URL` | PostgreSQL connection string (pgvector enabled) |
-| `RAYUCODE_API_KEY` | LLM API key — rotate if leaked |
-| `RAYUCODE_BASE_URL` / `RAYUCODE_MODEL` | OpenAI-compatible endpoint and model |
-| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` / `EMBEDDING_DIMENSION` | Embedding configuration |
-| `AUTO_INGEST_ON_STARTUP` | Ingest `KB_DIRECTORY` on startup |
-| `KB_DIRECTORY` | Path to the hotel knowledge base |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | (required) | Bot token from @BotFather |
+| `TELEGRAM_MODE` | `polling` | `polling` or `webhook` |
+| `TELEGRAM_WEBHOOK_URL` | empty | Public HTTPS webhook URL (webhook mode) |
+| `TELEGRAM_WEBHOOK_SECRET` | empty | Shared secret for webhook header verification |
+| `TELEGRAM_RATE_LIMIT_PER_MINUTE` | `20` | Per-user message rate limit |
+| `DATABASE_URL` | derived in Compose | PostgreSQL connection string (pgvector enabled) |
+| `POSTGRES_PASSWORD` | `change_me_strong_password` | Postgres bootstrap password — override in production |
+| `RAYUCODE_API_KEY` | (required) | LLM API key — rotate if leaked |
+| `RAYUCODE_BASE_URL` | `https://gateway.rayucode.com/v1` | OpenAI-compatible endpoint |
+| `RAYUCODE_MODEL` | `gpt-6-luna` | Chat completion model |
+| `EMBEDDING_PROVIDER` | `local` | `local` (fastembed) or `openai` |
+| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-small` | Embedding model |
+| `EMBEDDING_DIMENSION` | `384` | Embedding vector size |
+| `KB_DIR` | `data/knowledge_base` | Path to the hotel knowledge base |
+| `AUTO_INGEST_ON_STARTUP` | `true` (Compose) | Ingest (and prune) `KB_DIR` on startup |
+| `CHUNK_SIZE_CHARS` / `CHUNK_OVERLAP_CHARS` | `1000` / `150` | Chunking parameters |
+| `RAG_TOP_K` / `RAG_HISTORY_TURNS` | `6` / `6` | Retrieval depth and chat memory |
+| `HOTEL_NAME` | `Tara Angkor Hotel` | Hotel name shown to guests |
+| `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `json` | Logging configuration |
 
 ### Bot commands
 
