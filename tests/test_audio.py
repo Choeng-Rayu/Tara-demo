@@ -18,7 +18,11 @@ from app.bot.handlers import (
     VOICE_TOO_LONG_TEXT,
     handle_voice,
 )
-from app.rag.audio import RayuCodeAudioClient, clean_text_for_speech
+from app.rag.audio import (
+    RayuCodeAudioClient,
+    clean_text_for_speech,
+    is_non_speech_transcript,
+)
 
 # ---------------------------------------------------------------------------
 # clean_text_for_speech
@@ -49,6 +53,27 @@ def test_clean_text_for_speech_preserves_khmer_and_english() -> None:
 def test_clean_text_for_speech_handles_empty_input() -> None:
     assert clean_text_for_speech("") == ""
     assert clean_text_for_speech("   \n\n•  ") == ""
+
+
+# ---------------------------------------------------------------------------
+# is_non_speech_transcript
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "   ", "[tone]", "[tone de sonnerie]", "(silence)", "[music]", "[noise]"],
+)
+def test_is_non_speech_transcript_detects_non_speech(text: str) -> None:
+    assert is_non_speech_transcript(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["hello", "សួស្តី", "hello [laughs]", "[tone] hello"],
+)
+def test_is_non_speech_transcript_keeps_speech(text: str) -> None:
+    assert is_non_speech_transcript(text) is False
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +159,20 @@ async def test_transcribe_requires_stt_model() -> None:
         await client.transcribe(b"audio-bytes")
 
 
+async def test_transcribe_raises_runtime_error_on_non_json_200() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>gateway login</html>")
+
+    client = _client(handler)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        await client.transcribe(b"audio-bytes", filename="voice.ogg")
+
+    message = str(excinfo.value)
+    assert "non-JSON" in message
+    assert "200" in message
+
+
 # ---------------------------------------------------------------------------
 # RayuCodeAudioClient.synthesize
 # ---------------------------------------------------------------------------
@@ -194,9 +233,15 @@ class _FakeTelegramFile:
 
 
 class _FakeMedia:
-    def __init__(self, duration: int | None = 5, file_name: str | None = None) -> None:
+    def __init__(
+        self,
+        duration: int | None = 5,
+        file_name: str | None = None,
+        file_size: int | None = None,
+    ) -> None:
         self.duration = duration
         self.file_name = file_name
+        self.file_size = file_size
         self.file = _FakeTelegramFile(b"audio-bytes")
 
     async def get_file(self) -> _FakeTelegramFile:
@@ -222,6 +267,7 @@ class _FakeMessage:
         self.text_replies: list[str] = []
         self.voice_replies: list[dict[str, Any]] = []
         self.fail_voice_caption = False
+        self.fail_voice_always = False
 
     async def reply_text(self, text: str, **kwargs: Any) -> _FakeStatusMessage:
         self.events.append(f"text:{text}")
@@ -232,6 +278,8 @@ class _FakeMessage:
 
     async def reply_voice(self, **kwargs: Any) -> None:
         caption = kwargs.get("caption")
+        if self.fail_voice_always:
+            raise BadRequest("Voice_messages_forbidden")
         if self.fail_voice_caption and caption:
             raise BadRequest("caption is too long")
         self.events.append("reply_voice")
@@ -486,6 +534,79 @@ async def test_handle_voice_attaches_booking_button_for_booking_question() -> No
     await handle_voice(update, context)
 
     assert message.voice_replies[0]["reply_markup"] is not None
+
+
+async def test_handle_voice_rejects_blank_stt_model_without_listening() -> None:
+    events: list[str] = []
+    audio = _FakeAudioClient(events)
+    audio.stt_model = ""
+    context, _, _ = _build_context(events, audio_client=audio)
+    update, message = _build_update(events)
+
+    await handle_voice(update, context)
+
+    assert message.text_replies == [handlers.VOICE_DISABLED_TEXT]
+    assert LISTENING_VOICE_TEXT not in events
+    assert audio.transcribe_calls == []
+
+
+async def test_handle_voice_rejects_oversized_audio_file() -> None:
+    events: list[str] = []
+    context, audio, rag = _build_context(events)
+    update, message = _build_update(
+        events, media=_FakeMedia(duration=5, file_size=21 * 1024 * 1024)
+    )
+
+    await handle_voice(update, context)
+
+    assert message.text_replies == [handlers.VOICE_TOO_LARGE_TEXT]
+    assert LISTENING_VOICE_TEXT not in events
+    assert audio.transcribe_calls == []
+    assert rag.calls == []
+
+
+async def test_handle_voice_treats_non_speech_marker_as_unclear() -> None:
+    events: list[str] = []
+    audio = _FakeAudioClient(events, transcript="[tone de sonnerie]")
+    context, _, rag = _build_context(events, audio_client=audio)
+    update, message = _build_update(events)
+
+    await handle_voice(update, context)
+
+    assert message.text_replies == [handlers.VOICE_UNCLEAR_TEXT]
+    assert rag.calls == []
+    assert message.status.deleted is True
+
+
+async def test_handle_voice_checks_html_caption_length_not_raw_answer() -> None:
+    events: list[str] = []
+    # 300 raw chars, but HTML-escaping each "&" to "&amp;" pushes the caption past 1024.
+    raw_answer = "&" * 300
+    assert len(raw_answer) <= 1024
+    rag = _FakeRagService(events, answer=raw_answer)
+    context, _, _ = _build_context(events, rag_service=rag)
+    update, message = _build_update(events)
+
+    await handle_voice(update, context)
+
+    assert len(message.voice_replies) == 1
+    assert "caption" not in message.voice_replies[0]
+    assert len(message.text_replies) == 1
+
+
+async def test_handle_voice_falls_back_to_quoted_text_when_voice_forbidden() -> None:
+    events: list[str] = []
+    context, _, _ = _build_context(events)
+    update, message = _build_update(events)
+    message.fail_voice_always = True
+
+    await handle_voice(update, context)
+
+    assert message.voice_replies == []
+    assert len(message.text_replies) == 1
+    assert '🎙️ "What time is breakfast?"' in message.text_replies[0]
+    assert "Breakfast is served" in message.text_replies[0]
+    assert VOICE_ERROR_TEXT not in message.text_replies
 
 
 # ---------------------------------------------------------------------------

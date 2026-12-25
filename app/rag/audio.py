@@ -15,6 +15,7 @@ _MARKDOWN_MARKS_RE = re.compile(r"[*_`]+")
 _BULLET_RE = re.compile(r"[•]+")
 _LINE_DASH_RE = re.compile(r"^\s*(?:-\s*)+")
 _WHITESPACE_RE = re.compile(r"\s+")
+_NON_SPEECH_TAG_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]|\([^\)]{1,40}\))\s*$")
 
 _AUDIO_MIME_TYPES = {
     ".ogg": "audio/ogg",
@@ -43,6 +44,12 @@ def guess_audio_mime(filename: str) -> str:
     """Map an audio filename extension to its MIME type."""
     suffix = PurePath(filename or "").suffix.lower()
     return _AUDIO_MIME_TYPES.get(suffix, "application/octet-stream")
+
+
+def is_non_speech_transcript(text: str) -> bool:
+    """Return True for blank text or a lone ``[tone]``-style non-speech marker."""
+    stripped = (text or "").strip()
+    return not stripped or bool(_NON_SPEECH_TAG_RE.fullmatch(stripped))
 
 
 class RayuCodeAudioClient:
@@ -93,7 +100,17 @@ class RayuCodeAudioClient:
             raise RuntimeError(
                 f"STT request failed ({response.status_code}): {response.text[:300]}"
             )
-        return str(response.json().get("text", "")).strip()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"STT returned non-JSON response ({response.status_code}): {response.text[:300]}"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError(
+                f"STT returned unexpected JSON payload: {type(payload).__name__}"
+            )
+        return str(payload.get("text", "")).strip()
 
     async def synthesize(self, text: str, response_format: str = "opus") -> bytes | None:
         if not self.tts_model:

@@ -34,12 +34,14 @@ from app.bot.booking import (
     start_menu_keyboard,
 )
 from app.bot.formatting import format_response_html, split_and_format_html
+from app.rag.audio import is_non_speech_transcript
 
 logger = logging.getLogger(__name__)
 
 MAX_TELEGRAM_MESSAGE_LENGTH = 4096
 RESPONSE_CHUNK_LENGTH = 3800
 TYPING_INTERVAL_SECONDS = 4.0
+MAX_VOICE_FILE_BYTES = 20 * 1024 * 1024
 
 HOTEL_EMAIL = "reservation@taraangkorhotel.com"
 HOTEL_PHONE = "+855 63 966 661"
@@ -102,6 +104,12 @@ VOICE_TOO_LONG_TEXT = (
     "⏳ That voice message is too long (max {max_seconds}s). Please send a shorter voice note "
     "or type your question.\n"
     "សារជាសំឡេងវែងពេក (អតិបរមា {max_seconds} វិនាទី)។ សូមផ្ញើសារខ្លីជាងនេះ ឬសរសេរជាអក្សរ។"
+)
+
+VOICE_TOO_LARGE_TEXT = (
+    "⏳ That audio file is too large (max 20 MB). Please send a smaller voice note "
+    "or type your question.\n"
+    "ឯកសារសំឡេងធំពេក (អតិបរមា 20 MB)។ សូមផ្ញើសារតូចជាងនេះ ឬសរសេរជាអក្សរ។"
 )
 
 VOICE_UNCLEAR_TEXT = (
@@ -393,7 +401,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     audio_client = context.application.bot_data.get("audio_client")
-    if audio_client is None:
+    if audio_client is None or not getattr(audio_client, "stt_model", ""):
         await message.reply_text(VOICE_DISABLED_TEXT)
         return
 
@@ -405,6 +413,11 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     max_sec = int(getattr(settings, "voice_max_duration_seconds", 120))
     if media.duration and media.duration > max_sec:
         await message.reply_text(VOICE_TOO_LONG_TEXT.format(max_seconds=max_sec))
+        return
+
+    file_size = getattr(media, "file_size", None)
+    if file_size and file_size > MAX_VOICE_FILE_BYTES:
+        await message.reply_text(VOICE_TOO_LARGE_TEXT)
         return
 
     status_msg = await message.reply_text(LISTENING_VOICE_TEXT)
@@ -421,7 +434,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await _delete_status_message(status_msg)
         status_deleted = True
 
-        if not transcript.strip():
+        if is_non_speech_transcript(transcript):
             await message.reply_text(VOICE_UNCLEAR_TEXT)
             return
 
@@ -452,25 +465,31 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         if speech_bytes:
             voice_io = io.BytesIO(speech_bytes)
             voice_io.name = "reply.ogg"
-            if len(reply.answer) <= 1024:
-                try:
-                    await message.reply_voice(
-                        voice=voice_io,
-                        caption=format_response_html(reply.answer, sources=sources),
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=markup,
-                    )
-                    return
-                except BadRequest:
-                    logger.warning(
-                        "Telegram rejected voice caption; sending voice and text separately."
-                    )
-                    voice_io.seek(0)
+            caption_html = format_response_html(reply.answer, sources=sources)
+            try:
+                if len(caption_html) <= 1024:
+                    try:
+                        await message.reply_voice(
+                            voice=voice_io,
+                            caption=caption_html,
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=markup,
+                        )
+                        return
+                    except BadRequest as exc:
+                        if "forbidden" in str(exc).lower():
+                            raise
+                        logger.warning(
+                            "Telegram rejected voice caption; sending voice and text separately."
+                        )
+                        voice_io.seek(0)
+                        await message.reply_voice(voice=voice_io)
+                else:
                     await message.reply_voice(voice=voice_io)
-            else:
-                await message.reply_voice(voice=voice_io)
-            await send_safe_reply(message, reply.answer, sources=sources, reply_markup=markup)
-            return
+                await send_safe_reply(message, reply.answer, sources=sources, reply_markup=markup)
+                return
+            except TelegramError as exc:
+                logger.warning("Could not send voice reply (%s); falling back to text.", exc)
 
         reply_text = f'🎙️ "{transcript}"\n\n{reply.answer}'
         await send_safe_reply(message, reply_text, sources=sources, reply_markup=markup)
