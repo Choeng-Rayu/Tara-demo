@@ -2,11 +2,11 @@
 
 ## Swimming pool
 
-The hotel has a swimming pool with Jacuzzi, measuring 119 m².
+The hotel has a swimming pool with a Jacuzzi, measuring 119 m². The pool closes at 22:00.
 
 ## Gym and Fitness Center
 
-The Gym / Fitness Center is free for hotel guests and opens daily at 8:00. It has treadmills, cross trainers, free weights and weight machines.
+The gym is free for hotel guests. It is open daily from 8:00 to 22:00 and has treadmills, cross trainers, free weights and weight machines.
 
 ## Sauna and steam room
 

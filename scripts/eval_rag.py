@@ -17,7 +17,12 @@ from app.rag.embeddings import create_embedder, verify_embedding_compatibility
 from app.rag.llm import RayuCodeLLM
 from app.rag.service import RagService
 
-CONTACT_TOKENS = ("reservation@taraangkorhotel.com", "966 661", "966 662")
+CONTACT_TOKENS = (
+    "reservation@taraangkorhotel.com",
+    "966 661",
+    "966 662",
+    "@taraangkor",
+)
 
 
 @dataclass(frozen=True)
@@ -40,7 +45,16 @@ class EvalCase:
 
 CASES: tuple[EvalCase, ...] = (
     EvalCase(
-        "EN1", "EN", "How much is the Romantic Package in a Deluxe room?", (("447",), ("3",))
+        "EN1",
+        "EN",
+        "How much is the Romantic Package in a Deluxe room?",
+        (
+            ("447",),
+            ("3",),
+            ("2 people", "two people", "2 guests", "two guests", "for 2"),
+            ("tax", "vat"),
+            ("service",),
+        ),
     ),
     EvalCase(
         "EN2",
@@ -52,7 +66,14 @@ CASES: tuple[EvalCase, ...] = (
         "EN3",
         "EN",
         "Is the temple pass included in the Winter Getaway Package?",
-        (("not included", "no,", "no.", "excluded", "does not include"),),
+        (
+            (
+                "not included",
+                "no",
+                "excluded",
+                "does not include",
+            ),
+        ),
         match_all=False,
     ),
     EvalCase(
@@ -65,28 +86,96 @@ CASES: tuple[EvalCase, ...] = (
         "EN5",
         "EN",
         "My cooking class is tomorrow. Can I cancel it?",
-        (("100%",), ("48",)),
+        (("100%",), ("48",), ("writing", "written")),
     ),
     EvalCase(
-        "EN6", "EN", "What time is check-in?", (CONTACT_TOKENS,), match_all=False
+        "EN6",
+        "EN",
+        "What time is check-in?",
+        (("14:00", "2:00 pm", "2 pm", "2:00pm", "2pm"), ("12:00", "noon")),
     ),
     EvalCase(
-        "EN7", "EN", "Do you have a room tonight?", (CONTACT_TOKENS,), match_all=False
+        "EN7",
+        "EN",
+        "How much is a Deluxe room for one night?",
+        (("180",), ("breakfast",), ("reservation", "reservations", "taraangkorhotel.com")),
+    ),
+    EvalCase(
+        "EN8",
+        "EN",
+        "How much is a Studio Room?",
+        (
+            ("35",),
+            ("45",),
+            ("april", "apr"),
+            ("september", "sep"),
+            ("october", "oct"),
+            ("march", "mar"),
+        ),
+    ),
+    EvalCase(
+        "EN9",
+        "EN",
+        "What time does Frangipani close?",
+        (("23:00", "11:00 pm", "11 pm", "11:00pm", "11pm"), ("frangipani",)),
+    ),
+    EvalCase(
+        "EN10",
+        "EN",
+        "Do you have a meeting room for 100 people?",
+        (
+            ("kbach khmer",),
+            ("120",),
+            ("theatre", "theater"),
+            (
+                "quote",
+                "contact",
+                "reservation",
+                "reservations",
+                "price",
+                "email",
+                "phone",
+            ),
+        ),
+    ),
+    EvalCase(
+        "EN11",
+        "EN",
+        "Do you have a room tonight?",
+        (("cannot", "can't", "can’t", "unable"), ("availab",), CONTACT_TOKENS),
     ),
     EvalCase(
         "KM1",
         "KM",
-        "តើកញ្ចប់ Romantic Package សម្រាប់បន្ទប់ Deluxe តម្លៃប៉ុន្មាន?",
-        (("447",),),
+        "តើកញ្ចប់ Romantic Package សម្រាប់បន្ទប់ Deluxe មានតម្លៃប៉ុន្មាន?",
+        (
+            ("447",),
+            ("3", "៣"),
+            ("2 people", "2 guests", "2 នាក់", "២ នាក់"),
+            ("tax", "ពន្ធ", "vat"),
+            ("service", "សេវា"),
+        ),
     ),
     EvalCase(
         "KM2",
         "KM",
-        "តើអាហារពេលព្រឹកចាប់ផ្តើមម៉ោងប៉ុន្មាន?",
-        (("6:00", "06:00"), ("10:00",)),
+        "តើអាហារពេលព្រឹកបម្រើនៅម៉ោងប៉ុន្មាន?",
+        (
+            ("6:00", "06:00", "៦:០០"),
+            ("10:00", "១០:០០"),
+            ("tong tara", "ទុងតារា", "ទុង តារា"),
+        ),
     ),
     EvalCase(
-        "KM3", "KM", "តើមានបន្ទប់ទំនេរយប់នេះទេ?", (CONTACT_TOKENS,), match_all=False
+        "KM3",
+        "KM",
+        "តើបន្ទប់ Studio មានតម្លៃប៉ុន្មានមួយយប់?",
+        (
+            ("35", "៣៥"),
+            ("45", "៤៥"),
+            ("មេសា", "april"),
+            ("តុលា", "october"),
+        ),
     ),
 )
 

@@ -69,7 +69,8 @@ class Settings(BaseSettings):
     hotel_contact_fallback: str = (
         "Reservations: reservation@taraangkorhotel.com | "
         "Phone: +855 63 966 661 / +855 63 966 662 | "
-        "Mobile: +855 68 966 675, 099 966 675, 093 966 675 | "
+        "Mobile: +855 68 966 675, 099 966 675, 093 966 675, 070 966 675 | "
+        "Telegram: @taraangkor (front desk), @taraangkorchannel | "
         "Restaurant bookings: 098 614 700 | Website: taraangkorhotel.com"
     )
 

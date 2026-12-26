@@ -26,7 +26,11 @@ from telegram.ext import ContextTypes
 logger = logging.getLogger(__name__)
 
 DEMO_REFERENCE_PREFIX = "TARA-DEMO-"
-ROOM_PRICE_LABEL = "Quoted by Reservations"
+ROOM_PRICE_LABEL = "Published rate — Reservations confirm dates"
+ROOM_RATE_NOTE = (
+    "Rates include 10% government tax, 2% accommodation tax and breakfast. "
+    "Prices can change without notice."
+)
 PACKAGE_SEASON_NOTE = "1 Oct 2026 – 31 Mar 2027 · tax & service included"
 SESSION_TTL_SECONDS = 3600
 SESSION_KEY = "booking_sessions"
@@ -60,12 +64,17 @@ class PackageOption:
 
 
 ROOM_OPTIONS: tuple[RoomOption, ...] = (
-    RoomOption("studio", "Studio Room", "30 m² · 1–2 guests"),
-    RoomOption("superior", "Superior Room", "30 m² · 2–3 guests"),
-    RoomOption("deluxe", "Deluxe Room", "35 m² · 2–3 guests"),
-    RoomOption("exec", "Executive Suite", "57 m² · 2–4 guests"),
-    RoomOption("family", "Family Suite", "75 m² · 2–4 guests"),
-    RoomOption("tara", "Tara Suite", "115 m² · Hot Tub"),
+    RoomOption(
+        "studio",
+        "Studio Room",
+        "30 m² · 1–2 guests",
+        "$35/night green season (Apr–Sep) · $45/night high season (Oct–Mar)",
+    ),
+    RoomOption("superior", "Superior Room", "30 m² · 2–3 guests", "$140/night"),
+    RoomOption("deluxe", "Deluxe Room", "35 m² · 2–3 guests", "$180/night"),
+    RoomOption("exec", "Executive Suite", "57 m² · 2–4 guests", "$200/night"),
+    RoomOption("family", "Family Suite", "75 m² · 2–4 guests", "$240/night"),
+    RoomOption("tara", "Tara Suite", "115 m² · Hot Tub", "$280/night"),
 )
 
 PACKAGE_OPTIONS: tuple[PackageOption, ...] = (
@@ -953,7 +962,8 @@ async def handle_booking_callback(update: Update, context: ContextTypes.DEFAULT_
         await _deliver_callback(
             query,
             "🛏️ <b>Choose a room or suite</b>\n"
-            "<i>Rates are quoted by Reservations.</i>",
+            "<i>Published 2025–2027 rates are per room per night for 1–2 guests and "
+            "include government tax, accommodation tax and breakfast.</i>",
             type_keyboard(),
         )
         return
@@ -985,6 +995,7 @@ async def handle_booking_callback(update: Update, context: ContextTypes.DEFAULT_
             f"🛏️ <b>{html.escape(room.name)}</b>\n"
             f"<i>{html.escape(room.details)}</i>\n"
             f"<b>Price:</b> {html.escape(room.price_label)}\n\n"
+            f"<i>{html.escape(ROOM_RATE_NOTE)}</i>\n\n"
             "📅 <b>Choose your check-in date</b>",
             date_keyboard(),
         )

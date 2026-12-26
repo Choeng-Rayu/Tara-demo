@@ -11,19 +11,18 @@ These rules apply to every package listed on this page.
   - Daily international buffet breakfast
   - Round-trip airport shuttle — send the hotel your flight details and request the shuttle in advance
   - Welcome drink coupon
-  - 20% off food and drinks at hotel outlets
-  - 35% off Tara Spa treatments
-- A deposit of one night is required on confirmation. The deposit is non-refundable if the booking is cancelled less than 7 days before arrival. The guest pays any bank transfer fee when a refund is made.
-- The balance is paid on departure, except for the Staycation Package, which is paid on arrival.
+- Every package gives 20% off food and drinks at the hotel's outlets and 35% off Tara Spa treatments.
+- A deposit of one night is required on confirmation. The deposit is not refundable if the guest cancels less than 7 days before arrival. The guest pays any bank transfer fee on a refund.
+- The balance is paid on departure, except for the Staycation Package, where it is paid on arrival.
 - Packages cannot be combined with other promotions.
-- Package prices are for 2 people, except the Family Holidays Package. Contact the hotel for extra guests.
-- If something included in a package is unavailable, the hotel offers an alternative.
+- Packages are for 2 people, except for the Family Holidays Package. For extra guests, contact the hotel first.
+- If something in a package is not available, the hotel will offer an alternative.
 
 ## Staycation Package (2 nights)
 
-Best for last-minute bookings. The balance is paid on arrival.
+Best for last-minute bookings. It includes the benefits listed for every package.
 
-| Room type | Price |
+| Room type | Price for the package |
 | --- | --- |
 | Superior | $220 |
 | Deluxe | $245 |
@@ -33,7 +32,7 @@ Best for last-minute bookings. The balance is paid on arrival.
 
 Includes a 60-minute aroma massage for each guest and a seasonal fruit plate on arrival.
 
-| Room type | Price |
+| Room type | Price for the package |
 | --- | --- |
 | Superior | $240 |
 | Deluxe | $265 |
@@ -41,9 +40,9 @@ Includes a 60-minute aroma massage for each guest and a seasonal fruit plate on 
 
 ## Tara Cooking Class Package (2 nights)
 
-Includes a cooking class with market tour and a seasonal fruit plate on arrival.
+Includes a cooking class with a market tour and a seasonal fruit plate on arrival.
 
-| Room type | Price |
+| Room type | Price for the package |
 | --- | --- |
 | Superior | $310 |
 | Deluxe | $335 |
@@ -53,7 +52,7 @@ Includes a cooking class with market tour and a seasonal fruit plate on arrival.
 
 For 2 adults and 2 children, or 4 adults.
 
-| Room type | Price |
+| Room type | Price for the package |
 | --- | --- |
 | Superior Connecting rooms | $362 |
 | Family Suite | $492 |
@@ -63,11 +62,12 @@ Includes:
 - One lunch or dinner (Asian set menu) at Tong Tara Restaurant
 - One baby cot
 - Late check-out until 15:00
-- A 30-minute foot massage at Tara Spa
+
+The website also mentions a 30-minute foot massage at Tara Spa.
 
 ## Winter Getaway Package (3 nights)
 
-| Room type | Price |
+| Room type | Price for the package |
 | --- | --- |
 | Superior | $377 |
 | Deluxe | $413 |
@@ -83,13 +83,13 @@ Includes:
 
 Good to know:
 
-- The Angkor temple pass is not included.
+- The temple pass is not included.
 - A car instead of a tuk-tuk costs $28 more.
-- Guides in other languages cost extra — check with the hotel.
+- Guides in other languages cost extra and must be checked with the hotel.
 
 ## Romantic Package (3 nights)
 
-| Room type | Price |
+| Room type | Price for the package |
 | --- | --- |
 | Superior | $410 |
 | Deluxe | $447 |
@@ -103,7 +103,7 @@ Includes:
 - Fruit plate
 - Late check-out until 14:00
 - Flowers and a cupcake for honeymoons and wedding anniversaries
-- Free upgrade to the next room type if available on arrival
+- Free upgrade to the next room type if one is available on arrival
 
 ## Booking a package
 

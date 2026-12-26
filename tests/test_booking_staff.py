@@ -12,6 +12,8 @@ from telegram.constants import ParseMode
 from telegram.ext import filters
 
 from app.bot.booking import (
+    ROOM_OPTIONS,
+    ROOM_RATE_NOTE,
     BookingSession,
     _confirm_booking,
     _is_non_private_or_staff_chat,
@@ -26,8 +28,10 @@ from app.bot.booking import (
     start_booking_command,
 )
 from app.bot.handlers import (
+    HOTEL_CHANNEL,
     HOTEL_EMAIL,
     HOTEL_PHONE,
+    HOTEL_TELEGRAM,
     START_TEXT,
     _is_staff_group,
     _should_ignore_chat,
@@ -853,3 +857,33 @@ def test_needs_query_rewrite_false_for_standalone_questions(question: str) -> No
 )
 def test_needs_query_rewrite_true_for_short_or_pronoun_follow_ups(question: str) -> None:
     assert _needs_query_rewrite()(question) is True
+
+
+# ---------------------------------------------------------------------------
+# Published room rates and Telegram contacts
+# ---------------------------------------------------------------------------
+
+
+def test_room_options_show_published_rates() -> None:
+    by_id = {room.id: room for room in ROOM_OPTIONS}
+    studio = by_id["studio"].price_label
+    assert "$35" in studio and "$45" in studio
+    assert "green season" in studio.lower() and "high season" in studio.lower()
+    assert "$140" in by_id["superior"].price_label
+    assert "$180" in by_id["deluxe"].price_label
+    assert "$200" in by_id["exec"].price_label
+    assert "$240" in by_id["family"].price_label
+    assert "$280" in by_id["tara"].price_label
+    assert all("Quoted by Reservations" not in room.price_label for room in ROOM_OPTIONS)
+
+
+def test_room_rate_note_mentions_tax_and_breakfast() -> None:
+    lowered = ROOM_RATE_NOTE.lower()
+    assert "tax" in lowered
+    assert "breakfast" in lowered
+
+
+def test_start_text_includes_telegram_contacts_and_fits_caption_limit() -> None:
+    assert HOTEL_TELEGRAM in START_TEXT
+    assert HOTEL_CHANNEL in START_TEXT
+    assert len(START_TEXT) <= 1024

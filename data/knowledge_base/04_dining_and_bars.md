@@ -10,11 +10,11 @@ Breakfast is served daily from 6:00 to 10:00, with Western and Asian choices, om
 
 ### Lunch and dinner at Tong Tara Restaurant
 
-Lunch and dinner feature Khmer and Thai set menus, and international buffets for groups.
+Lunch and dinner include Khmer and Thai set menus, and international buffets for groups.
 
 ## Frangipani Restaurant
 
-Frangipani Restaurant is named after the frangipani flower seen throughout the hotel garden. It is open daily from 10:00 to 22:00, serving European and Asian dishes à la carte all day.
+Frangipani Restaurant is named after the frangipani flower seen throughout the hotel garden. It is open daily from 10:00 to 23:00, serving European and Asian dishes à la carte all day.
 
 ## Lily Lounge
 

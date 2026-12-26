@@ -320,6 +320,49 @@ def test_system_prompt_requires_strict_scope_guard_and_warm_support_tone() -> No
     assert "warm" in prompt
     assert "**bold labels**" in prompt
     assert "{contact}" in prompt
+    assert "10% vat" in prompt
+    assert "5% service charge" in prompt
+    assert "family holidays" in prompt
+    assert "published prices can change without notice" in prompt
+    assert "reservations confirm" in prompt
+    assert "check-in is from 14:00" in prompt
+    assert "check-out is by 12:00 noon" in prompt
+    assert "meeting room" in prompt
+    assert "do not invent or estimate unlisted capacities" in prompt
+    assert "quote" in prompt
+
+
+def test_system_prompt_requires_direct_grounded_answers_and_safe_contacts() -> None:
+    prompt = _SYSTEM_PROMPT_TEMPLATE.lower()
+
+    assert "answer directly and completely" in prompt
+    assert "never say a" in prompt and "fact is unpublished" in prompt
+    assert "never guess or invent details not in <context>" in prompt
+    assert "standard check-in or check-out times" not in prompt
+    assert "unpublished check-in" not in prompt
+    assert "@taraangkor" in prompt
+    assert "@taraangkorchannel" in prompt
+    assert "t.me/taraangkorchannel" in prompt
+    assert "non-working or internal handles" in prompt
+
+
+def test_eval_cases_cover_part_two_question_set() -> None:
+    import importlib.util
+    import sys
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "eval_rag.py"
+    spec = importlib.util.spec_from_file_location("eval_rag_for_test", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    cases = module.CASES
+
+    case_ids = [case.case_id for case in cases]
+    assert len(cases) == 14
+    assert case_ids == [f"EN{index}" for index in range(1, 12)] + [
+        f"KM{index}" for index in range(1, 4)
+    ]
 
 
 async def test_answer_persists_user_and_assistant_messages_with_retrieved_chunk_ids() -> None:

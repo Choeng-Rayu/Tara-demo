@@ -47,6 +47,8 @@ MAX_VOICE_FILE_BYTES = 20 * 1024 * 1024
 HOTEL_EMAIL = "reservation@taraangkorhotel.com"
 HOTEL_PHONE = "+855 63 966 661"
 HOTEL_WEBSITE = "taraangkorhotel.com"
+HOTEL_TELEGRAM = "@taraangkor"
+HOTEL_CHANNEL = "@taraangkorchannel"
 
 START_TEXT = (
     "👋 Welcome to the Tara Angkor Hotel assistant!\n"
@@ -61,7 +63,8 @@ START_TEXT = (
     "Or tap a quick button below 👇\n"
     "ឬចុចប៊ូតុងខាងក្រោម 👇\n\n"
     f"📧 {HOTEL_EMAIL}\n"
-    f"📞 {HOTEL_PHONE}"
+    f"📞 {HOTEL_PHONE}\n"
+    f"💬 {HOTEL_TELEGRAM} · {HOTEL_CHANNEL}"
 )
 
 HELP_TEXT = (
@@ -78,6 +81,7 @@ HELP_TEXT = (
     "Contact / ទំនាក់ទំនង:\n"
     f"📧 {HOTEL_EMAIL}\n"
     f"📞 {HOTEL_PHONE}\n"
+    f"💬 {HOTEL_TELEGRAM} · {HOTEL_CHANNEL}\n"
     f"🌐 {HOTEL_WEBSITE}"
 )
 

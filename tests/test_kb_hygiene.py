@@ -2,8 +2,10 @@
 
 Everything in ``data/knowledge_base/`` is chunked, embedded and retrieved by the
 RAG bot, so any text that survives here can reach a guest. These tests fail if
-internal team notes, internal Telegram handles, or facts the hotel has corrected
-are written back into the knowledge base.
+internal team notes, internal Telegram handles, stale 25 December facts, or
+unconfirmed discounts are written back into the knowledge base.
+
+The source of truth is the hotel's guest information dated 26 December 2026.
 """
 
 from __future__ import annotations
@@ -31,28 +33,206 @@ FORBIDDEN_TEXT = {
     "old room count 206": re.compile(r"\b206\b"),
     "old room breakdown 179 Superior": re.compile(r"\b179\s+Superior", re.IGNORECASE),
     "old airport transfer time 15 minutes": re.compile(r"\b15\s*min", re.IGNORECASE),
-    "Telegram deep link t.me/": re.compile(r"t\.me/", re.IGNORECASE),
+    "internal notes marker Part 2": re.compile(r"\bPart\s*2\b", re.IGNORECASE),
+    "broken Telegram link t.me/TaraAngkorHotel": re.compile(
+        r"t\.me/TaraAngkorHotel", re.IGNORECASE
+    ),
     "internal reservations handle RSVMTara": re.compile(r"RSVMTara", re.IGNORECASE),
-    "internal channel handle taraangkorchannel": re.compile(r"taraangkorchannel", re.IGNORECASE),
-    "internal notes marker Part 2": re.compile(r"Part\s*2\b", re.IGNORECASE),
-    "unconfirmed cooking class discount 30%": re.compile(r"\b30\s*%"),
-    "Frangipani closing time 11:00 pm": re.compile(r"\b11[:.]00\s*p\.?\s*m\b", re.IGNORECASE),
+    "stale room wording 'Room details to confirm with the hotel'": re.compile(
+        r"Room details to confirm with the hotel", re.IGNORECASE
+    ),
+    "stale rate wording 'Nightly room rates outside'": re.compile(
+        r"Nightly room rates outside", re.IGNORECASE
+    ),
+    "stale cooking wording 'confirm the final price'": re.compile(
+        r"confirm the final price", re.IGNORECASE
+    ),
 }
 
-# Opening hours that belong to other outlets and must not be attached to Frangipani.
-LATE_CLOSING = re.compile(r"\b23:00\b|\b11[:.]00\s*p\.?\s*m\b", re.IGNORECASE)
-# Any closing time at all is wrong for the gym; the website publishes opening only.
-GYM_CLOSING = re.compile(
-    r"\b(?:21:00|22:00|23:00|9:00\s*p\.?\s*m|10:00\s*p\.?\s*m|11:00\s*p\.?\s*m)\b",
+# Frangipani Restaurant is confirmed open 10:00 to 23:00 (26 Dec 2026 document).
+# "10:00 to 22:00" is the stale 25 Dec value and must not be attached to it.
+FRANGIPANI_STALE_HOURS = re.compile(r"10:00\s*(?:to|until|[-–—])\s*22:00", re.IGNORECASE)
+
+# A 20% spa/massage/treatment discount is not confirmed for the cooking class.
+# "30% off at Tara Spa" is confirmed, and "20% off food and drinks" is a food and
+# drinks discount, so the pattern only flags a 20% spa/massage/treatment discount
+# and never crosses another percent sign.
+COOKING_SPA_DISCOUNT = re.compile(
+    r"\b20\s*%[^.\n%]{0,60}\b(?:spa|massages?|treatments?)\b",
     re.IGNORECASE,
 )
-# Cooking class has no spa discount in the published KB (sources conflict 30% vs 20%).
-# The check is targeted at a spa/massage/treatment discount so the published package
-# inclusion "20% off food and drinks at hotel outlets" is not flagged by mistake.
-COOKING_DISCOUNT = re.compile(
-    r"\b(?:20|30)\s*%[^.\n]{0,60}\b(?:spa|massages?|treatments?)\b|\bspa\s+discount\b",
-    re.IGNORECASE,
-)
+
+# Guest-facing Telegram handles approved for the knowledge base.
+ALLOWED_TELEGRAM_HANDLES = frozenset({"@taraangkor", "@taraangkorchannel"})
+# The lookbehind keeps email addresses such as reservation@taraangkorhotel.com
+# from being read as Telegram handles.
+TELEGRAM_HANDLE = re.compile(r"(?<![A-Za-z0-9._%+-])@([A-Za-z0-9_]{3,})")
+
+ALLOWED_TELEGRAM_LINK = "t.me/taraangkorchannel"
+TELEGRAM_LINK = re.compile(r"t\.me/[A-Za-z0-9_/+]+")
+
+# Confirmed 26 December 2026 facts that must be stated in each numbered file.
+REQUIRED_FACTS: dict[str, tuple[str, ...]] = {
+    "01_overview_location_contact.md": (
+        "4-star hotel",
+        "welcomed guests since 2007",
+        "213 rooms and suites",
+        "Preah Sihanouk Avenue",
+        "Angkor Wat is about 6 km from the hotel.",
+        "45 minutes away by car",
+        "reservation@taraangkorhotel.com",
+        "info@taraangkorhotel.com",
+        "+855 63 966 661",
+        "+855 63 966 662",
+        "+855 68 966 675",
+        "099 966 675",
+        "093 966 675",
+        "070 966 675",
+        "098 614 700",
+        "Rooms and packages can be booked directly on taraangkorhotel.com.",
+        "the front desk is @taraangkor.",
+        "@taraangkorchannel",
+        "t.me/taraangkorchannel",
+        "## Sustainability and Environment",
+        "saving water, saving energy, and reducing solid waste",
+    ),
+    "02_rooms_and_suites.md": (
+        "213 rooms and suites",
+        "| Studio Room | 30 m² | 1 to 2 guests |",
+        "| Superior Room | 30 m² | 2 to 3 guests |",
+        "| Deluxe Room | 35 m² | 2 to 3 guests |",
+        "| Executive Suite | 57 m² | 2 to 4 guests |",
+        "| Family Suite | 75 m² | 2 to 4 guests |",
+        "| Tara Suite | 115 m² | 2 to 4 guests |",
+        "Studio Double: one double bed",
+        "Studio Twin: two single beds",
+        "Superior Double: one double bed",
+        "Superior Twin: two single beds",
+        "Superior Triple: three single beds",
+        "Deluxe Double: one king bed",
+        "Deluxe Twin: two single beds",
+        "one king bed and one double bed, or one king bed and two single beds",
+        "separate bedroom and living area",
+        "$63.53 each way for 1 to 3 people",
+        (
+            "| Studio Room | $35 in green season (April to September); "
+            "$45 in high season (October to March) |"
+        ),
+        "| Superior Room | $140 |",
+        "| Deluxe Room | $180 |",
+        "| Executive Suite | $200 |",
+        "| Family Suite | $240 |",
+        "| Tara Suite | $280 |",
+        "Prices are for one or two guests in the room.",
+        "10% government tax",
+        "2% accommodation tax",
+        "international buffet breakfast",
+        "An extra bed is $35.",
+        "A baby cot is free.",
+        "Check-in is from 14:00.",
+        "Check-out is by 12:00 noon.",
+        "A reserved room is held until 18:00.",
+        (
+            "Children under 12 who share a bed with their parents stay free, "
+            "up to 2 children per room."
+        ),
+        "$5 plus tax and service for children under 12",
+        "Children under 5 eat free.",
+        "Credit cards accepted: American Express, Visa, MasterCard and JCB.",
+    ),
+    "03_packages.md": (
+        "1 October 2026 to 31 March 2027",
+        "10% VAT, 2% accommodation tax and 5% service charge",
+        "deposit of one night is required on confirmation",
+        "not refundable if the guest cancels less than 7 days before arrival",
+        "20% off food and drinks",
+        "35% off Tara Spa",
+        "30-minute foot massage",
+        "The temple pass is not included.",
+        "A car instead of a tuk-tuk costs $28 more.",
+        "| Superior | $220 |",
+        "| Deluxe | $245 |",
+        "| Executive Suite | $350 |",
+        "| Superior | $240 |",
+        "| Deluxe | $265 |",
+        "| Executive Suite | $370 |",
+        "| Superior | $310 |",
+        "| Deluxe | $335 |",
+        "| Executive Suite | $440 |",
+        "| Superior Connecting rooms | $362 |",
+        "| Family Suite | $492 |",
+        "| Superior | $377 |",
+        "| Deluxe | $413 |",
+        "| Executive Suite | $572 |",
+        "| Superior | $410 |",
+        "| Deluxe | $447 |",
+        "| Executive Suite | $605 |",
+    ),
+    "04_dining_and_bars.md": (
+        "Tong Tara Restaurant is open daily from 6:00 to 22:00",
+        "Breakfast is served daily from 6:00 to 10:00",
+        "It is open daily from 10:00 to 23:00",
+        "Lily Lounge is open daily from 17:00 to 23:00",
+        "The Lobby Lounge and Lobby Bar are open daily from 9:00 to 23:00",
+        "Pool Bar is open daily from 6:00 to 22:00",
+        "$125 per couple",
+        "18:00 to 21:00",
+    ),
+    "05_spa_wellness_pool.md": (
+        "swimming pool with a Jacuzzi",
+        "The pool closes at 22:00.",
+        "The gym is free for hotel guests. It is open daily from 8:00 to 22:00",
+        "The sauna and steam room are open daily from 8:00 to 22:00.",
+        "Tara Spa is open daily from 9:00 to 22:00.",
+        "| Thai massage | 60 min $30; 90 min $35 |",
+        "| Aromatherapy, Swedish or deep tissue massage | 60 min $35; 90 min $40 |",
+        "| Foot massage | 30 min $30; 60 min $40 |",
+        "| Royal Prelude | 210 min $145 |",
+    ),
+    "06_experiences_and_events.md": (
+        "Option 1, with market tour: 14:30 to 18:30, $45 per person plus tax and service.",
+        "Option 2, without market tour: 15:30 to 18:30, $40 per person plus tax and service.",
+        "Classes usually have 2 to 12 people.",
+        "One person alone pays $10 extra.",
+        "Cancellations must be in writing",
+        "less than 72 hours before the class costs 50%",
+        "less than 48 hours before costs 100%",
+        "Guests who take the cooking class get 30% off at Tara Spa.",
+        "$80 per person",
+        "children under 11 pay half price",
+        "leaves the hotel lobby at 16:00 and returns at about 18:20",
+        "standard boat takes 4 people and the VIP boat takes 12 people",
+        "Tour prices are not published. Ask the hotel for a quote.",
+        "Both have a stage.",
+        "Rumdul Room: 92.3 m² (6.5 m x 14.24 m).",
+        (
+            "Up to 60 people at round tables, 50 in theatre rows, 36 in classroom style, "
+            "30 at one closed table, or 22 in a U-shape."
+        ),
+        "Kbach Khmer Meeting Room: 240 m² (13.5 m x 19.3 m).",
+        (
+            "Up to 120 people in theatre rows, 80 at round tables, 60 in classroom style, "
+            "40 at one large table, or 30 in a U-shape."
+        ),
+        "Full-day meeting package",
+        "Half-day meeting package",
+        "meeting packages have no fixed price",
+        "Sound system with 2 microphones",
+        "LCD projector and screen",
+        "up to 90 people for a buffet or set dinner, and up to 120 people for cocktails",
+        "Free bicycles",
+    ),
+}
+
+REQUIRED_FACT_CASES = [
+    pytest.param(
+        filename,
+        fact,
+        id=f"{filename.split('_', 1)[0]}-{index:02d}: {fact}",
+    )
+    for filename, facts in REQUIRED_FACTS.items()
+    for index, fact in enumerate(facts, start=1)
+]
 
 
 def _kb_documents() -> list[Path]:
@@ -70,8 +250,8 @@ def _sections(text: str) -> list[tuple[str, str]]:
     """Split markdown into ``(heading, block)`` pairs at every heading line.
 
     ``block`` contains the heading line and the text up to the next heading, so
-    section-scoped rules (for example "no late closing time near Frangipani") can
-    be checked without matching a neighbouring outlet's hours.
+    section-scoped rules (for example "Frangipani closes at 23:00") can be
+    checked without matching a neighbouring outlet's hours.
     """
     sections: list[tuple[str, str]] = []
     heading = ""
@@ -89,20 +269,52 @@ def _sections(text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def _sections_matching(
+    filename: str, pattern: str, *, headings_only: bool = False
+) -> list[tuple[str, str]]:
+    """Sections of one KB file whose heading (or body) matches ``pattern``."""
+    matcher = re.compile(pattern, re.IGNORECASE)
+    matches: list[tuple[str, str]] = []
+    for heading, block in _sections((KB_DIR / filename).read_text(encoding="utf-8")):
+        if matcher.search(heading) or (not headings_only and matcher.search(block)):
+            matches.append((heading, block))
+    return matches
+
+
+def _kb_sections(pattern: str) -> list[tuple[str, str, str]]:
+    """Every ``(filename, heading, block)`` in the KB mentioning ``pattern``."""
+    matcher = re.compile(pattern, re.IGNORECASE)
+    matches: list[tuple[str, str, str]] = []
+    for path in _kb_documents():
+        for heading, block in _sections(path.read_text(encoding="utf-8")):
+            if matcher.search(heading) or matcher.search(block):
+                matches.append((path.name, heading, block))
+    return matches
+
+
+def _disallowed_handles(text: str) -> list[str]:
+    return sorted(
+        {
+            match.group(0)
+            for match in TELEGRAM_HANDLE.finditer(text)
+            if match.group(0) not in ALLOWED_TELEGRAM_HANDLES
+        }
+    )
+
+
+def _disallowed_telegram_links(text: str) -> list[str]:
+    return sorted(
+        {
+            match.group(0)
+            for match in TELEGRAM_LINK.finditer(text)
+            if match.group(0).lower() != ALLOWED_TELEGRAM_LINK
+        }
+    )
+
+
 def test_knowledge_base_contains_documents() -> None:
     documents = _kb_documents()
     assert documents, f"no markdown or txt files found in {KB_DIR}"
-
-
-@pytest.mark.parametrize("label", sorted(FORBIDDEN_TEXT))
-def test_forbidden_text_is_absent_from_knowledge_base(label: str) -> None:
-    pattern = FORBIDDEN_TEXT[label]
-    offenders = []
-    for path in _kb_documents():
-        match = pattern.search(path.read_text(encoding="utf-8"))
-        if match:
-            offenders.append(f"{path.name}: {match.group(0)!r}")
-    assert not offenders, f"forbidden content ({label}) found in knowledge base: {offenders}"
 
 
 @pytest.mark.parametrize("filename", REQUIRED_KB_FILES)
@@ -133,63 +345,115 @@ def test_knowledge_base_contains_no_internal_notes_files() -> None:
     leaks = [
         name
         for name in names
-        if "internal" in name or "team_note" in name or "part_2" in name
+        if "internal" in name
+        or "team_note" in name
+        or "team-note" in name
+        or "teamnote" in name
+        or "part_2" in name
+        or "part2" in name
     ]
     assert not leaks, f"internal note files must not live in the knowledge base: {leaks}"
 
 
-def test_frangipani_opening_hours_do_not_conflict() -> None:
+@pytest.mark.parametrize("label", sorted(FORBIDDEN_TEXT))
+def test_forbidden_text_is_absent_from_knowledge_base(label: str) -> None:
+    pattern = FORBIDDEN_TEXT[label]
+    offenders = []
     for path in _kb_documents():
-        for heading, block in _sections(path.read_text(encoding="utf-8")):
-            if re.search(r"Frangipani", block, re.IGNORECASE):
-                assert not LATE_CLOSING.search(block), (
-                    f"{path.name} -> {heading}: Frangipani must close at 22:00, not a late hour"
-                )
+        match = pattern.search(path.read_text(encoding="utf-8"))
+        if match:
+            offenders.append(f"{path.name}: {match.group(0)!r}")
+    assert not offenders, f"forbidden content ({label}) found in knowledge base: {offenders}"
 
 
-def test_frangipani_states_published_hours() -> None:
-    text = (KB_DIR / "04_dining_and_bars.md").read_text(encoding="utf-8")
-    assert "10:00 to 22:00" in text
-    assert "Frangipani" in text
+def test_frangipani_sections_do_not_state_stale_hours() -> None:
+    sections = _kb_sections(r"Frangipani")
+    assert sections, "no knowledge base section mentions Frangipani"
+    offenders = [
+        f"{name} -> {heading}"
+        for name, heading, block in sections
+        if FRANGIPANI_STALE_HOURS.search(block)
+    ]
+    assert not offenders, (
+        f"Frangipani is open 10:00 to 23:00, not 10:00 to 22:00: {offenders}"
+    )
 
 
-def test_gym_sections_do_not_state_a_closing_time() -> None:
-    for path in _kb_documents():
-        for heading, block in _sections(path.read_text(encoding="utf-8")):
-            if re.search(r"gym|fitness", heading + "\n" + block, re.IGNORECASE):
-                assert not GYM_CLOSING.search(block), (
-                    f"{path.name} -> {heading}: gym opening is published, closing time is not"
-                )
+def test_cooking_class_sections_have_no_20_percent_spa_discount() -> None:
+    sections = _kb_sections(r"cooking")
+    assert sections, "no knowledge base section mentions the cooking class"
+    offenders = []
+    for name, heading, block in sections:
+        match = COOKING_SPA_DISCOUNT.search(block)
+        if match:
+            offenders.append(f"{name} -> {heading}: {match.group(0)!r}")
+    assert not offenders, (
+        f"cooking class sections must not promise a 20% spa discount: {offenders}"
+    )
 
 
-def test_gym_states_published_opening_time() -> None:
-    text = (KB_DIR / "05_spa_wellness_pool.md").read_text(encoding="utf-8")
-    assert "opens daily at 8:00" in text
+def test_knowledge_base_contains_only_approved_telegram_handles() -> None:
+    offenders = [
+        f"{path.name}: {handle}"
+        for path in _kb_documents()
+        for handle in _disallowed_handles(path.read_text(encoding="utf-8"))
+    ]
+    assert not offenders, f"unapproved Telegram handles in knowledge base: {offenders}"
 
 
-def test_cooking_class_sections_have_no_unconfirmed_discount() -> None:
-    for path in _kb_documents():
-        for heading, block in _sections(path.read_text(encoding="utf-8")):
-            if re.search(r"cooking", heading + "\n" + block, re.IGNORECASE):
-                assert not COOKING_DISCOUNT.search(block), (
-                    f"{path.name} -> {heading}: cooking class has no published spa discount"
-                )
+def test_knowledge_base_contains_only_approved_telegram_link() -> None:
+    offenders = [
+        f"{path.name}: {link}"
+        for path in _kb_documents()
+        for link in _disallowed_telegram_links(path.read_text(encoding="utf-8"))
+    ]
+    assert not offenders, f"unapproved Telegram links in knowledge base: {offenders}"
 
 
-def test_cooking_class_asks_guests_to_confirm_price() -> None:
-    text = (KB_DIR / "06_experiences_and_events.md").read_text(encoding="utf-8")
-    assert "confirm the final price" in text.lower()
+@pytest.mark.parametrize(("filename", "fact"), REQUIRED_FACT_CASES)
+def test_confirmed_fact_is_stated(filename: str, fact: str) -> None:
+    text = (KB_DIR / filename).read_text(encoding="utf-8")
+    assert fact in text, f"{filename} must state {fact!r}"
 
 
-def test_overview_states_authoritative_room_count_and_airport_time() -> None:
-    text = (KB_DIR / "01_overview_location_contact.md").read_text(encoding="utf-8")
-    assert "213 rooms and suites" in text
-    assert "45 minutes by car" in text
+def test_frangipani_section_states_confirmed_hours() -> None:
+    sections = _sections_matching(
+        "04_dining_and_bars.md", r"Frangipani", headings_only=True
+    )
+    assert sections, "04_dining_and_bars.md has no Frangipani section"
+    text = "\n".join(block for _, block in sections)
+    assert "10:00 to 23:00" in text
+    assert not FRANGIPANI_STALE_HOURS.search(text), "Frangipani must not say 10:00 to 22:00"
 
 
-def test_rooms_file_states_authoritative_room_count() -> None:
-    text = (KB_DIR / "02_rooms_and_suites.md").read_text(encoding="utf-8")
-    assert "213 rooms and suites" in text
+def test_gym_section_states_confirmed_hours_and_free_access() -> None:
+    sections = _sections_matching("05_spa_wellness_pool.md", r"\bgym\b", headings_only=True)
+    assert sections, "05_spa_wellness_pool.md has no gym section"
+    text = "\n".join(block for _, block in sections)
+    assert "free for hotel guests" in text
+    assert "8:00 to 22:00" in text
+
+
+def test_pool_section_states_closing_time() -> None:
+    sections = _sections_matching("05_spa_wellness_pool.md", r"\bpool\b", headings_only=True)
+    assert sections, "05_spa_wellness_pool.md has no pool section"
+    text = "\n".join(block for _, block in sections)
+    assert "Jacuzzi" in text
+    assert "closes at 22:00" in text
+
+
+def test_cooking_class_section_states_confirmed_prices_and_spa_discount() -> None:
+    sections = _sections_matching(
+        "06_experiences_and_events.md", r"cooking", headings_only=True
+    )
+    assert sections, "06_experiences_and_events.md has no cooking class section"
+    text = "\n".join(block for _, block in sections)
+    assert "plus tax and service" in text
+    assert "$45" in text
+    assert "$40" in text
+    assert "30% off at Tara Spa" in text
+    assert "confirm the final price" not in text.lower()
+    assert not COOKING_SPA_DISCOUNT.search(text)
 
 
 @pytest.mark.parametrize(
@@ -198,27 +462,73 @@ def test_rooms_file_states_authoritative_room_count() -> None:
         ("old room count 206", "The hotel has 206 rooms."),
         ("old room breakdown 179 Superior", "179 Superior rooms"),
         ("old airport transfer time 15 minutes", "The airport is 15 minutes away."),
-        ("Telegram deep link t.me/", "See t.me/TaraAngkorHotel"),
-        ("internal reservations handle RSVMTara", "Message t.me/RSVMTara"),
-        ("internal channel handle taraangkorchannel", "Join @taraangkorchannel"),
         ("internal notes marker Part 2", "Part 2: internal notes"),
-        ("unconfirmed cooking class discount 30%", "Cooking class guests get 30% off spa"),
-        ("Frangipani closing time 11:00 pm", "Frangipani is open until 11:00 pm"),
+        ("broken Telegram link t.me/TaraAngkorHotel", "See t.me/TaraAngkorHotel for details."),
+        ("internal reservations handle RSVMTara", "Message @RSVMTara"),
+        (
+            "stale room wording 'Room details to confirm with the hotel'",
+            "Room details to confirm with the hotel",
+        ),
+        (
+            "stale rate wording 'Nightly room rates outside'",
+            "Nightly room rates outside the package price",
+        ),
+        (
+            "stale cooking wording 'confirm the final price'",
+            "Please confirm the final price with the hotel.",
+        ),
     ],
 )
-def test_guard_patterns_catch_known_bad_text(label: str, bad_text: str) -> None:
+def test_forbidden_patterns_catch_known_bad_text(label: str, bad_text: str) -> None:
     """Negative control: each forbidden pattern must match a sample of the bad fact."""
     assert FORBIDDEN_TEXT[label].search(bad_text), f"pattern for {label!r} does not match"
 
 
-def test_late_closing_and_gym_patterns_catch_bad_text() -> None:
-    assert LATE_CLOSING.search("Frangipani Restaurant is open 10:00 to 23:00")
-    assert GYM_CLOSING.search("The gym is open 8:00 to 22:00")
-    assert COOKING_DISCOUNT.search("Cooking class guests enjoy 20% off spa treatments")
-    assert COOKING_DISCOUNT.search("Cooking class: 30% discount on massages")
+def test_frangipani_stale_hours_guard_catches_bad_text() -> None:
+    assert FRANGIPANI_STALE_HOURS.search("Frangipani Restaurant is open daily from 10:00 to 22:00")
 
 
-def test_cooking_discount_guard_allows_published_food_discount() -> None:
-    """The published in-package food and drinks discount must not trip the guard."""
-    assert not COOKING_DISCOUNT.search("20% off food and drinks at hotel outlets")
+def test_cooking_spa_discount_guard_catches_bad_text() -> None:
+    assert COOKING_SPA_DISCOUNT.search("Cooking class guests enjoy 20% off spa treatments")
+    assert COOKING_SPA_DISCOUNT.search("Cooking class: 20% discount on massages")
 
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        "Message @RSVMTara for reservations",
+        "Join the staff channel @TaraStaffNotes",
+        "Ask @TaraAngkorHotelBot",
+    ],
+)
+def test_telegram_handle_guard_catches_bad_handles(bad_text: str) -> None:
+    assert _disallowed_handles(bad_text), "unapproved Telegram handle was not flagged"
+
+
+@pytest.mark.parametrize(
+    "bad_link",
+    ["t.me/TaraAngkorHotel", "t.me/RSVMTara", "t.me/taraangkor_group"],
+)
+def test_telegram_link_guard_catches_bad_links(bad_link: str) -> None:
+    assert _disallowed_telegram_links(bad_link), "unapproved Telegram link was not flagged"
+
+
+def test_confirmed_facts_do_not_trip_guards() -> None:
+    """Confirmed 26 Dec facts, emails and approved handles must pass every guard."""
+    assert not FRANGIPANI_STALE_HOURS.search(
+        "Frangipani Restaurant is open daily from 10:00 to 23:00"
+    )
+    assert not FRANGIPANI_STALE_HOURS.search("The gym is open daily from 8:00 to 22:00")
+    assert not FRANGIPANI_STALE_HOURS.search("Tara Spa is open daily from 9:00 to 22:00")
+    assert not COOKING_SPA_DISCOUNT.search(
+        "Guests who take the cooking class get 30% off at Tara Spa."
+    )
+    assert not COOKING_SPA_DISCOUNT.search("20% off food and drinks")
+    assert not COOKING_SPA_DISCOUNT.search(
+        "Every package gives 20% off food and drinks at the hotel's outlets "
+        "and 35% off Tara Spa treatments."
+    )
+    assert _disallowed_handles("@taraangkor") == []
+    assert _disallowed_handles("@taraangkorchannel") == []
+    assert _disallowed_handles("reservation@taraangkorhotel.com") == []
+    assert _disallowed_telegram_links("t.me/taraangkorchannel") == []
