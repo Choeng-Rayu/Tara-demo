@@ -77,14 +77,11 @@ The poolside can be arranged for up to 90 people for a buffet or set dinner, and
 - Tour desk
 - Currency exchange
 - Gift shop
-- Business centre (fax, internet, photocopy, scanner)
+- Business centre
 - Valet parking
 - Babysitting
 - Doctor on call
 - Free bicycles
-- Guest Relations staff speaking English, French, Japanese and Thai
-- Evening turn-down service
-- Shoe shine service
 
 ## Booking experiences and services
 

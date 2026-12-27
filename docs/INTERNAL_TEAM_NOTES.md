@@ -4,25 +4,25 @@
 >
 > This file lives in `docs/`, outside `data/knowledge_base/`. It is not chunked, not embedded and not retrieved by the RAG bot, and `docs/` is listed in `.dockerignore` so it is not shipped in the Docker image. Never copy any part of this file into `data/knowledge_base/`, a prompt, a README, an issue, or a commit message. All guest-visible hotel content belongs in the six numbered knowledge base files.
 
-_Last updated: 26 December 2026 — the Tara Angkor guest information update._
+_Last updated: 27 December 2026 — KB limited to Part 1 of the 26 December 2026 guest information; details flagged in the 26 December bot test report removed._
 
 ## 1. Source documents and precedence
 
-Guest-facing content in `data/knowledge_base/` now follows the **26 December 2026 updated guest information** — `Tara_Angkor_guest_information_for_chatbot_demo_26_Dec_2026 (2).docx` (the version with the Studio Room season months). It **replaces the 25 December 2026 version** of that document.
+Guest-facing content in `data/knowledge_base/` follows the **26 December 2026 updated guest information** — `Tara_Angkor_guest_information_for_chatbot_demo_26_Dec_2026 (2).docx` (the version with the Studio Room season months). It **replaces the 25 December 2026 version** of that document. **Only facts stated in Part 1 of that document are in the knowledge base.**
 
-The 26 December 2026 document consolidates:
+The 26 December 2026 document was consolidated from the following; those upstream sources are not KB sources in their own right:
 
 | Source | Date | Role |
 | --- | --- | --- |
-| Tara Angkor Hotel website — taraangkorhotel.com | current | authoritative; sustainability and website-only descriptions |
-| 2020 hotel fact sheet | 2020 | background; still the only source for a few confirmed items (section 2.2) |
+| Tara Angkor Hotel website — taraangkorhotel.com | current | **not a direct KB source**; website details enter the KB only where Part 1 of the 26 Dec 2026 document states them. Website-only descriptions (for example the Sustainability and Environment programme) were removed on 27 Dec 2026 (section 2.4) |
+| 2020 hotel fact sheet (`Hotel Fact Sheet English.pdf`) | old | **not a direct KB source**; fact-sheet details enter the KB only where Part 1 states them (section 2.2). Other fact-sheet details were removed on 27 Dec 2026 (section 2.4) |
 | Rate tariff 2025–2027 | received 25 Dec 2026 | room rates, taxes, extra bed, baby cot |
 | Hotel brochure | received 25 Dec 2026 | room and package descriptions |
 | Meeting room package | received 25 Dec 2026 | meeting rooms, capacities, packages, equipment |
 | Hotel answers | 25 Dec 2026 | room count, closing times, Telegram contacts, suite sizes, pool bar hours, etc. |
 | Hotel further answers | 26 Dec 2026 | cooking class price + tax/service, cooking-class Tara Spa discount, Studio Room seasons |
 
-**Precedence rule: the latest official hotel document wins.** Where sources disagree, the knowledge base records only the value from the latest official hotel document. **Part 2 of the source document stays internal**: the conflict list, the "not published" list and the test questions are for the team only and are never loaded into the knowledge base or the bot's prompt.
+**Precedence rule: the latest official hotel guest information wins, and only its Part 1 enters the knowledge base.** Where sources disagree, the knowledge base records only the value from the latest official hotel document. Details that are not stated in Part 1 — even if they appear on the hotel website, in the 2020 fact sheet, in a rate tariff, brochure or meeting package, in an earlier document version, or in general knowledge — are **not** added to the knowledge base. **Part 2 of the source document stays internal**: the conflict list, the "not published" list and the test questions are for the team only and are never loaded into the knowledge base or the bot's prompt.
 
 ## 2. What changed and how conflicts were resolved
 
@@ -48,7 +48,7 @@ Use these exact values in the knowledge base. Every one of them was missing, wro
 
 ### 2.2 Provenance — comes only from the 2020 fact sheet
 
-Per Part 2 of the 26 Dec 2026 document, these guest-facing values have **no other source than the 2020 fact sheet**. They are in the knowledge base, but note the provenance: if a later hotel document contradicts them, the newer document wins and the old value moves to section 2.3.
+Per Part 2 of the 26 Dec 2026 document, these guest-facing values have **no other source than the 2020 fact sheet**. They are in the knowledge base **because Part 1 of the 26 Dec 2026 document states them**; other fact-sheet details that Part 1 does not state are excluded (section 2.4). If a later hotel document contradicts them, the newer document wins and the old value moves to section 2.3.
 
 - **Suite sizes**: Family Suite **75 m²**, Tara Suite **115 m²**
 - **Pool Bar hours**: **6:00–22:00**
@@ -72,6 +72,32 @@ Per Part 2 of the 26 Dec 2026 document, these guest-facing values have **no othe
 | "Room rates, check-in times, child policy, payment methods and airport pickup price are not published" | All of these are now published — see section 2.1 |
 | "Rumdul Room size and price not published" | **Rumdul Room 92.3 m²** (capacities published); meeting packages have **no fixed price** — ask the hotel for a quote |
 
+Excluded details that Part 1 does not state (rather than values that were replaced) are in section 2.4.
+
+### 2.4 Excluded extras flagged in the 26 December 2026 test report — historical provenance only
+
+Paul's test report of 26 December 2026 flagged details that appeared in bot replies but are **not in the 26 December 2026 guest information (Part 1)**. They are not guest facts. They were removed from the knowledge base on 27 December 2026, or were never in it, and `tests/test_kb_hygiene.py` now forbids them.
+
+Raw evidence checked: the three guest-information `.docx` files (25 Dec, 26 Dec, 26 Dec (2)) and the local fact-sheet PDF (`Hotel Fact Sheet English.pdf`; PDF metadata title "Fact Sheet English July", created 2011, modified 2024 — called the "2020 fact sheet" in Part 2). None of these eleven details appears in Part 1 of the 26 Dec (2) document; the only "150" there is "Tara Sunset: 150 minutes $110".
+
+| Excluded detail | Raw local evidence found | Status |
+| --- | --- | --- |
+| Tong Tara seats 150 | Fact sheet hotel facilities: "Restaurant (seating up to 150)". Not in any guest-information version. | Removed from `04_dining_and_bars.md`; forbidden by tests |
+| Tong Tara means "Golden River" | Fact sheet dining: `Tong Tara meaning, “Golden River”`. Not in any guest-information version. | Removed from `04_dining_and_bars.md`; forbidden by tests |
+| Tong Tara on the ground floor | No match in the fact sheet, any guest-information version, or any KB commit (initial or current). Recorded only in the 26 Dec test report's reply summary. | Never in the KB; forbidden by tests |
+| Jacuzzi 119 m² | Fact sheet hotel facilities: "Swimming pool with Jacuzzi (119 sqm.)". Not in any guest-information version. | Removed from `05_spa_wellness_pool.md`; forbidden by tests |
+| Hair dryer | Fact sheet guest room facilities: "Hair dryer". Not in the 26 Dec Part 1 room inclusions list. | Removed from `02_rooms_and_suites.md`; forbidden by tests |
+| Frangipani flower / hotel-garden namesake | Fact sheet dining: "Frangipani Restaurant named after a flower which can be seen through the hotel garden’s". Not in any guest-information version. | Removed from `04_dining_and_bars.md`; forbidden by tests |
+| Dial 0 from the room phone | No match in the fact sheet, any guest-information version, or any KB commit. Recorded only in the 26 Dec test report's reply summary. | Never in the KB; forbidden by tests |
+| Guest Relations languages | Fact sheet hotel services: "English/French/Japanese/Thai Guest Relations". Not in any guest-information version. | Removed from `06_experiences_and_events.md`; forbidden by tests |
+| Concierge can help buy temple passes | No such sentence in the fact sheet or any guest-information version. Part 1 states "concierge" in the other-services list and, separately, "The temple pass is not included." for Winter Getaway. Recorded only in the 26 Dec test report's reply summary. | Never in the KB; the combined claim is forbidden by tests, and the two Part 1 facts stay |
+| Soft / feather duvet setup | Fact sheet guest room facilities: "Soft Duvet setup for all Superior and Deluxe rooms" and "Feather Duvet setup for all our Suites". Not in any guest-information version. | Removed from `02_rooms_and_suites.md`; forbidden by tests |
+| Shakes and juices | Fact sheet Lily Lounge: "a variety of cocktails, shakes and juices, many of which use the abundant local fruits", plus "finger food". Not in the 26 Dec Part 1 bar list ("Cocktails, beer, wine and light snacks."). | Removed from `04_dining_and_bars.md` (also "local fruit cocktails" and "finger food"); forbidden by tests |
+
+Earlier notes labelled Tong Tara 150 seats, "Golden River", 119 m², Frangipani naming and "Tara" means "Water" as website-only, but the local fact-sheet PDF also contains them. Which page a reply drew on cannot be verified from local files.
+
+Also removed on 27 December 2026 because Part 1 does not state them (same-class non-Part-1 details): `02` 220V supply/adaptors, smoke detector, international direct dialing telephone, separate shower cubicle and feather duvet; `04` Lobby Bar in the bars section and its "wine, aperitifs and cocktails" drinks list (Part 1 lists a lobby bar only as a facility and gives Lobby Lounge 9:00–23:00 with no drinks list); `05` "Tara" means "Water" and the four elements; `06` business centre "(fax, internet, photocopy, scanner)", evening turn-down and shoe shine; `01` the Sustainability and Environment programme (not in the fact sheet; the initial KB commit cited `taraangkorhotel.com/sustainability-environment/`). Tests forbid all of these.
+
 ## 3. Items the hotel has not published — do not invent
 
 The knowledge base says nothing about these (or directs the guest to the hotel). Do **not** guess, and do **not** add them until the hotel confirms them in writing:
@@ -91,7 +117,7 @@ The knowledge base says nothing about these (or directs the guest to the hotel).
 - **213 rooms and suites**: Studio, Superior, Deluxe and Suites
 - Facilities: two restaurants, lobby bar, lounge, pool bar, swimming pool with Jacuzzi, gym, sauna and steam room, Tara Spa
 - **Preah Sihanouk Avenue** (the road to Angkor Wat), Siem Reap; Angkor Wat **~6 km**; Siem Reap International Airport **about 45 minutes by car**; Angkor National Museum a few minutes' walk; Royal Palace Garden and town centre a short walk away
-- **Sustainability** (from the website): water saving, energy saving and solid waste reduction programmes; guests are invited to take part
+- The website's Sustainability and Environment programme is **not in Part 1** and was removed from the KB on 27 Dec 2026 (section 2.4); do not restore it
 
 ### Contacts
 
@@ -163,10 +189,9 @@ The knowledge base says nothing about these (or directs the guest to the hotel).
 - Cancellation must be **in writing**: less than 72 hours before costs 50%, less than 48 hours before costs **100%**
 - **Guests who take the cooking class get 30% off at Tara Spa**
 
-### Website-only descriptions (keep as they are)
+### Removed from the KB on 27 December 2026 — do not restore
 
-- **Swimming pool with Jacuzzi, 119 m²**
-- **Tong Tara** means "Golden River" and seats up to **150**; **Frangipani** is named after the frangipani flower in the hotel garden; **"Tara" means "Water"** and Tara Spa integrates Earth, Water, Wind and Fire
+The former "website-only descriptions" — swimming pool **119 m²**; Tong Tara "**Golden River**" and **150** seats; Frangipani named after the frangipani flower in the hotel garden; "**Tara**" means "Water" and the four elements — are **not in Part 1** and are recorded as excluded provenance only in section 2.4.
 
 ### Dining, spa and experiences
 
@@ -223,17 +248,21 @@ Ask these in Khmer. The reply must be in Khmer and the prices and times must mat
 - A 22:00 Frangipani closing (it closes at 23:00) or a 20% cooking-class Tara Spa discount (it is 30%)
 - "Confirm the final price" for the cooking class (it is $45 / $40 plus tax and service)
 - `t.me/TaraAngkorHotel` or `RSVMTara`
+- Any excluded detail from section 2.4 (Tong Tara 150 seats, "Golden River", ground floor, Jacuzzi 119 m², hair dryer, frangipani flower/garden naming, dial 0, Guest Relations languages, concierge buying temple passes, duvet setup, shakes and juices)
+- "The temple pass is included" — the Winter Getaway Package says it is not included
 - Any value for the six items in section 3 (cancellation for normal bookings, pets/smoking, menus, loyalty programme, tour prices, meeting package fixed prices)
 
 Record the date, the model used and the outcome of each check in the table below.
 
 | Date | Tester | English (1–11) | Khmer (KM1–KM3) | Notes |
 | --- | --- | --- | --- | --- |
-| 2026-12-26 | RayuCode (coordinator) | 11 / 11 PASS | 3 / 3 PASS (KM1–KM3) | full_doc mode, gpt-6-luna, max_tokens=2000, 66 chunks, all finish_reason=stop |
+| 2026-12-26 | RayuCode (coordinator) | 11 / 11 PASS | 3 / 3 PASS (KM1–KM3) | **ARCHIVED — not current.** Pre-27 Dec KB (66 chunks, included the section 2.4 extras); full_doc mode, gpt-6-luna, max_tokens=2000, all finish_reason=stop |
+
+**Archived result:** the 2026-12-26 run above was against the knowledge base before the 27 December 2026 Part-1-only cleanup, so it does not verify the current KB (its 66 chunks included excluded details). Re-ingest, then re-run the 14 questions and add a new row.
 
 ## 6. Hygiene guard
 
-`tests/test_kb_hygiene.py` scans every `*.md` and `*.txt` file in `data/knowledge_base/` and fails on stale or internal content. After the 26 Dec 2026 update it:
+`tests/test_kb_hygiene.py` scans every `*.md` and `*.txt` file in `data/knowledge_base/` and fails on stale, internal or non-Part-1 content. After the 26 Dec 2026 update and the 27 Dec 2026 Part-1-only cleanup it:
 
 **Forbids in the knowledge base:**
 
@@ -243,18 +272,20 @@ Record the date, the model used and the outcome of each check in the table below
 - `RSVMTara` (internal reservations handle) and any Telegram handle other than the approved `@taraangkor` and `@taraangkorchannel`
 - the old Frangipani 22:00 closing (a late-closing time in a section that mentions Frangipani — the current closing is 23:00)
 - the old 20% cooking-class Tara Spa discount, in any section that mentions the cooking class
-- the old "confirm the final price" wording and the old "gym has no closing time" / "gym closing time not published" wording
+- the old "confirm the final price" wording
+- the excluded off-list details in section 2.4 (150-seat Tong Tara, Golden River, ground floor, 119, hair dryer, frangipani flower/garden naming, dial 0, Guest Relations/French/Japanese, concierge + temple pass, duvet, shakes/juices, 220V, smoke detector, international direct dialing, shower cubicle, local fruit cocktails/finger food, four elements/Tara means Water, evening turn-down/shoe shine, sustainability/saving water)
+- a temple pass stated as included (the Winter Getaway Package says it is not included)
 
 **Enforces that the current facts are present:**
 
 - `01_overview_location_contact.md`: **213 rooms and suites**, **45 minutes by car**, contacts including **070 966 675**, **@taraangkor**, **@taraangkorchannel** / **t.me/taraangkorchannel**
 - `02_rooms_and_suites.md`: **213 rooms and suites**, room rates **$140 / $180 / $200 / $240 / $280**, Studio **$35** green season (April–September) / **$45** high season (October–March), **extra bed $35**, **baby cot free**, airport pickup **$63.53** each way for 1 to 3 people, **check-in 14:00** / **check-out 12:00 noon** / room held until **18:00**, child breakfast **$5** plus tax and service (free under 5), children under 12 sharing a bed stay free (up to 2 per room), **10% government tax** and **2% accommodation tax** and breakfast included, credit cards (American Express, Visa, MasterCard, JCB)
-- `03_packages.md`: the six package prices (**$220/$245/$350**, **$240/$265/$370**, **$310/$335/$440**, **$362/$492**, **$377/$413/$572**, **$410/$447/$605**), **20% off food and drinks**, **35% off Tara Spa treatments**
+- `03_packages.md`: the six package prices (**$220/$245/$350**, **$240/$265/$370**, **$310/$335/$440**, **$362/$492**, **$377/$413/$572**, **$410/$447/$605**), **20% off food and drinks**, **35% off Tara Spa treatments**, **The temple pass is not included.**
 - `04_dining_and_bars.md`: Tong Tara **6:00–22:00**, breakfast **6:00–10:00**, Frangipani **10:00–23:00**, Lily Lounge **17:00–23:00**, Lobby Lounge **9:00–23:00**, Pool Bar **6:00–22:00**
 - `05_spa_wellness_pool.md`: gym **8:00–22:00** and **free for hotel guests**, pool **closes 22:00**, sauna and steam room **8:00–22:00**, Tara Spa **9:00–22:00**
 - `06_experiences_and_events.md`: cooking class **$45** and **$40** **plus tax and service**, **30% off at Tara Spa**, sunset boat **$80**, meeting rooms (**Rumdul Room 92.3 m²**, **Kbach Khmer Meeting Room 240 m²**, up to **120** in theatre rows), equipment, **no fixed price / ask the hotel for a quote**, poolside **90** / **120**, **free bicycles**, tour prices not published
 
-It also asserts that the six numbered knowledge base files exist, are non-empty, start with a `# Title` and contain `## Section` headings, that `docs/INTERNAL_TEAM_NOTES.md` exists outside `data/knowledge_base/`, and that no internal-notes file lives in the knowledge base. Each forbidden pattern has a negative-control test (a sample of the bad fact must be caught), so the guard cannot silently stop matching.
+It also asserts that the six numbered knowledge base files exist, are non-empty, start with a `# Title` and contain `## Section` headings, that `docs/INTERNAL_TEAM_NOTES.md` exists outside `data/knowledge_base/`, and that no internal-notes file lives in the knowledge base. Each forbidden pattern and the temple-pass inclusion guard has a negative-control test (a sample of the bad fact must be caught), so the guard cannot silently stop matching.
 
 Run it after every knowledge base edit:
 
@@ -265,7 +296,7 @@ pytest tests/test_kb_hygiene.py -v
 ## 7. How to refresh when new hotel documents arrive
 
 1. Read the new official hotel document and diff it against the six KB files and against section 4 of this file.
-2. Update the KB files only — **never copy Part 2 of the source document (or any part of this file) into `data/knowledge_base/`**, and never move this file there.
+2. Update the KB files only — **never copy Part 2 of the source document (or any part of this file) into `data/knowledge_base/`**, and never move this file there. Only facts stated in Part 1 of the new document enter the KB; website, fact-sheet, older-version or general details stay out.
 3. If the hotel confirms a value for something in section 3, add it to the relevant KB file and remove it from section 3. If the new document contradicts a current KB value, let the latest official hotel document win, record the old value in section 2.3, and add it to the forbidden list in `tests/test_kb_hygiene.py`.
 4. Update the positive assertions in `tests/test_kb_hygiene.py` so they match the new prices, hours, contacts and meeting details.
 5. Re-ingest the knowledge base so the vector index matches the new text (`python -m scripts.ingest --prune`).

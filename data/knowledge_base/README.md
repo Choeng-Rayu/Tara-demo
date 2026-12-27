@@ -8,7 +8,7 @@ This README is a maintainer guide for the hotel team, not guest-facing hotel inf
 
 | File | Topics covered |
 | --- | --- |
-| `01_overview_location_contact.md` | Hotel overview, facilities, sustainability, location and distances, contact details, chatbot limits |
+| `01_overview_location_contact.md` | Hotel overview, facilities, location and distances, contact details, chatbot limits |
 | `02_rooms_and_suites.md` | Room and suite types, sizes, occupancy, bed setups, room inclusions, room prices without a package, check-in and check-out, children and payment |
 | `03_packages.md` | Package rules, prices and inclusions for the six packages |
 | `04_dining_and_bars.md` | Restaurants, bars and lounges, opening hours, private candlelight dinner |
@@ -17,7 +17,7 @@ This README is a maintainer guide for the hotel team, not guest-facing hotel inf
 
 ## How these files are maintained
 
-The source of truth is the hotel's guest information dated 26 December 2026. This is the latest official Tara Angkor Hotel document, and the latest official hotel document wins: where earlier website or fact sheet details disagreed with it, the 26 December 2026 document was followed. Earlier website details are kept only where they do not conflict with that document.
+The source of truth is the guest-facing part of the hotel's guest information dated 26 December 2026 (the version with the Studio Room season months). These files contain only facts stated in that guest information. Details from other sources — the hotel website, the older fact sheet, earlier versions of the document or general knowledge — are not included here and must not be added back, even when they look correct.
 
 When the hotel sends updated official documents, those documents replace the summary text in these files. Update the relevant file (or add a new numbered file), keeping the same structure:
 
@@ -39,6 +39,7 @@ For these topics the hotel has not published details, so guests should be sent t
 Never add internal team notes, source comparisons or working notes to `data/knowledge_base/`. In particular this folder must never contain:
 
 - Notes about conflicts between earlier sources or internal answers
+- Facts that are not stated in the hotel's current guest information document, even if they appear on the hotel website, in an older fact sheet or in an earlier version of the document
 - Internal contact handles, staff Telegram links or internal chat references
 - Discount or pricing assumptions the hotel has not confirmed
 - Drafts, questions for the hotel, or to-do lists

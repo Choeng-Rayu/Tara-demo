@@ -10,13 +10,16 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
-from app.rag.loaders import load_directory
+from app.rag.booking_quote import build_booking_reply
+from app.rag.llm import IncompleteGenerationError
+from app.rag.loaders import DocumentLoadError, load_directory
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_HISTORY_TURNS = 4
 MAX_SOURCE_LABELS = 3
 MAX_SOURCE_LABEL_CHARS = 60
+RESERVATIONS_CONTACT = "reservation@taraangkorhotel.com"
 
 _TITLE_DASH_RE = re.compile(r"\s+[—–-]\s+")
 
@@ -28,6 +31,24 @@ _EMPTY_KB_FALLBACK_EN = (
 _EMPTY_KB_FALLBACK_KM = (
     "សូមអភ័យទោស — ព័ត៌មានរបស់សណ្ឋាគារមិនទាន់អាចប្រើបាននៅពេលនេះទេ ដូច្នេះខ្ញុំមិនអាចឆ្លើយតប"
     "បានច្បាស់លាស់ឡើយ។ សូមទាក់ទងផ្នែកកក់បន្ទប់ដោយផ្ទាល់តាម {contact} ហើយពួកគេនឹងរីករាយជួយអ្នក។"
+)
+_NO_EVIDENCE_FALLBACK_EN = (
+    "I'm sorry — I could not find that in the hotel's published information. Please "
+    "contact our reservations team at {contact}; they will be happy to help."
+)
+_NO_EVIDENCE_FALLBACK_KM = (
+    "សូមអភ័យទោស — ខ្ញុំមិនអាចរកឃើញព័ត៌មាននេះនៅក្នុងព័ត៌មានដែលសណ្ឋាគារបានផ្សាយទេ។ "
+    "សូមទាក់ទងផ្នែកកក់បន្ទប់តាម {contact} ហើយពួកគេនឹងរីករាយជួយអ្នក។"
+)
+_GENERATION_FALLBACK_EN = (
+    "I'm sorry — I could not finish a complete answer just now. Please try again in a "
+    "moment. If you would like to book a room, email Reservations at {contact} with your "
+    "arrival and departure dates, guest count and name."
+)
+_GENERATION_FALLBACK_KM = (
+    "សូមអភ័យទោស — ខ្ញុំមិនអាចបង្កើតចម្លើយពេញលេញបាននៅពេលនេះទេ។ "
+    "សូមសាកល្បងម្តងទៀតក្នុងពេលបន្តិច។ ប្រសិនបើអ្នកចង់កក់បន្ទប់ សូមផ្ញើថ្ងៃមកដល់ ថ្ងៃចេញ "
+    "ចំនួនភ្ញៀវ និងឈ្មោះរបស់អ្នក ទៅផ្នែកកក់បន្ទប់តាមអ៊ីមែល {contact}។"
 )
 
 
@@ -65,6 +86,17 @@ def load_full_kb_documents(kb_dir: str | Path) -> list[SimpleNamespace]:
     if cached is not None and cached[0] == signature_key:
         return list(cached[1])
 
+    try:
+        loaded_documents = load_directory(target_dir, skip_readme=True, strict=True)
+    except DocumentLoadError:
+        logger.warning(
+            "Knowledge base in %s contains an unreadable or empty supported file; "
+            "refusing to serve a partial knowledge base.",
+            target_dir,
+            exc_info=True,
+        )
+        return []
+
     documents = [
         SimpleNamespace(
             id=None,
@@ -73,7 +105,7 @@ def load_full_kb_documents(kb_dir: str | Path) -> list[SimpleNamespace]:
             section_path="",
             content=document.text,
         )
-        for document in load_directory(target_dir, skip_readme=True)
+        for document in loaded_documents
     ]
     _FULL_KB_CACHE[resolved] = (signature_key, documents)
     return list(documents)
@@ -119,18 +151,35 @@ class RagService:
 
         rag_mode = str(getattr(self.settings, "rag_mode", "hybrid") or "hybrid").strip().lower()
         if rag_mode == "full_doc":
-            full_docs = load_full_kb_documents(
-                getattr(self.settings, "kb_dir", "data/knowledge_base")
-            )
-            if full_docs:
-                answer_text = await self.llm.generate_answer(user_text, full_docs, history)
+            kb_dir = getattr(self.settings, "kb_dir", "data/knowledge_base")
+            full_docs = load_full_kb_documents(kb_dir)
+            if not full_docs:
+                logger.warning(
+                    "full_doc mode has no loadable knowledge base documents in %s; "
+                    "returning unavailable fallback without hybrid retrieval.",
+                    kb_dir,
+                )
+                answer_text = self._empty_kb_fallback(user_text)
                 await self._persist_turn(conversation_id, user_text, answer_text, [])
+                return RagReply(answer=answer_text, sources=[], chunk_ids=[], kb_empty=True)
+
+            booking_text = build_booking_reply(user_text, full_docs)
+            if booking_text is not None:
+                await self._persist_turn(conversation_id, user_text, booking_text, [])
                 return RagReply(
-                    answer=answer_text,
+                    answer=booking_text,
                     sources=_dedupe_sources(full_docs),
                     chunk_ids=[],
                     kb_empty=False,
                 )
+            answer_text = await self._generate_answer(user_text, full_docs, history)
+            await self._persist_turn(conversation_id, user_text, answer_text, [])
+            return RagReply(
+                answer=answer_text,
+                sources=_dedupe_sources(full_docs),
+                chunk_ids=[],
+                kb_empty=False,
+            )
 
         if await self.repo.count_chunks() == 0:
             answer_text = self._empty_kb_fallback(user_text)
@@ -145,7 +194,16 @@ class RagService:
             top_k=self.settings.rag_top_k,
             min_vector_score=self.settings.rag_min_score,
         )
-        answer_text = await self.llm.generate_answer(user_text, chunks, history)
+        if not chunks:
+            logger.info(
+                "Hybrid retrieval returned no chunks for the guest question; "
+                "returning localized no-evidence fallback without calling the model."
+            )
+            answer_text = self._no_evidence_fallback(user_text)
+            await self._persist_turn(conversation_id, user_text, answer_text, [])
+            return RagReply(answer=answer_text, sources=[], chunk_ids=[], kb_empty=False)
+
+        answer_text = await self._generate_answer(user_text, chunks, history)
 
         chunk_ids = [chunk.id for chunk in chunks]
         await self._persist_turn(conversation_id, user_text, answer_text, chunk_ids)
@@ -157,12 +215,37 @@ class RagService:
         )
 
     def _empty_kb_fallback(self, user_text: str) -> str:
-        contact = (
-            getattr(self.settings, "hotel_contact_fallback", "")
-            or "reservation@taraangkorhotel.com"
-        )
         template = _EMPTY_KB_FALLBACK_KM if contains_khmer(user_text) else _EMPTY_KB_FALLBACK_EN
-        return template.format(contact=contact)
+        return template.format(contact=RESERVATIONS_CONTACT)
+
+    def _no_evidence_fallback(self, user_text: str) -> str:
+        template = (
+            _NO_EVIDENCE_FALLBACK_KM if contains_khmer(user_text) else _NO_EVIDENCE_FALLBACK_EN
+        )
+        return template.format(contact=RESERVATIONS_CONTACT)
+
+    async def _generate_answer(
+        self,
+        user_text: str,
+        chunks: list[Any],
+        history: list[Any],
+    ) -> str:
+        try:
+            return await self.llm.generate_answer(user_text, chunks, history)
+        except IncompleteGenerationError as exc:
+            logger.warning(
+                "Answer generation incomplete (finish_reason=%s, attempts=%s); "
+                "using localized fallback without returning partial output.",
+                exc.finish_reason,
+                exc.attempts,
+            )
+            return self._generation_fallback(user_text)
+
+    def _generation_fallback(self, user_text: str) -> str:
+        template = (
+            _GENERATION_FALLBACK_KM if contains_khmer(user_text) else _GENERATION_FALLBACK_EN
+        )
+        return template.format(contact=RESERVATIONS_CONTACT)
 
     async def _persist_turn(
         self,

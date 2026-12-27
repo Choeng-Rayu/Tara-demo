@@ -48,17 +48,44 @@ docker compose up --build
 ```
 
 The bot starts in `polling` mode and auto-ingests `data/knowledge_base/` on first
-boot (`AUTO_INGEST_ON_STARTUP=true`). Useful commands:
+boot (`AUTO_INGEST_ON_STARTUP=true`). With startup ingestion enabled, a failed
+refresh or an empty index makes the app refuse to start rather than serve stale
+data — only set `AUTO_INGEST_ON_STARTUP=false` when the existing index has been
+verified manually. Useful commands:
 
 ```bash
 # Re-ingest the knowledge base manually (prune removes deleted files)
 docker compose exec bot python -m scripts.ingest --prune
 
-# Run a quick retrieval/answer evaluation
-docker compose exec bot python -m scripts.eval_rag
-
 # Run the test suite
 pytest -v
+```
+
+### Retrieval/answer evaluation
+
+`scripts/eval_rag.py` is excluded from the Docker image by `.dockerignore`
+(along with `docs/` and `tests/`), so run it locally from the repository root
+rather than with `docker compose exec bot`. Use an **explicit isolated database**
+(never the production or Compose database), a **test-authorized gateway
+credential**, and a **dummy Telegram token**. Populate the isolated database
+first (and after knowledge-base changes) with `scripts.ingest --prune`, and keep
+the local FastEmbed cache in a writable directory:
+
+```bash
+# Quoted values are illustrative; replace them before running.
+export DATABASE_URL='postgresql://postgres:your_password@localhost:5432/tara_eval'
+export RAYUCODE_API_KEY='your_test_authorized_key_here'
+export TELEGRAM_BOT_TOKEN='000000000:TEST_DUMMY_TOKEN'
+export FASTEMBED_CACHE_PATH="$PWD/.cache/fastembed"
+
+# Prepare the isolated eval database
+python -m scripts.ingest --prune
+
+# Run the default suite
+python -m scripts.eval_rag
+
+# Run the follow-up conversation suite
+python -m scripts.eval_rag --suite followups
 ```
 
 Health checks: `GET http://localhost:8000/health` (liveness) and `GET /ready`
@@ -115,8 +142,10 @@ Health checks: `GET http://localhost:8000/health` (liveness) and `GET /ready`
    > ⚠️ **Never run a local `polling` instance at the same time as Coolify
    > `polling`** — Telegram allows only one polling consumer per bot token and
    > the second one will fail with `409 Conflict`.
-6. After first boot completes ingestion, you may set
-   `AUTO_INGEST_ON_STARTUP=false` to speed up restarts.
+6. After first boot completes ingestion and you have verified the index, you may
+   set `AUTO_INGEST_ON_STARTUP=false` to speed up restarts. While it is `true`,
+   startup fails (and the healthcheck keeps retrying) if the refresh fails or
+   the index is empty, instead of starting on stale data.
 
 ## Switching embedding providers
 

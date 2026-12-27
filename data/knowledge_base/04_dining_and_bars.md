@@ -2,7 +2,7 @@
 
 ## Tong Tara Restaurant
 
-Tong Tara means "Golden River". Tong Tara Restaurant is open daily from 6:00 to 22:00 and seats up to 150 guests.
+Tong Tara Restaurant is open daily from 6:00 to 22:00.
 
 ### Breakfast at Tong Tara Restaurant
 
@@ -14,15 +14,15 @@ Lunch and dinner include Khmer and Thai set menus, and international buffets for
 
 ## Frangipani Restaurant
 
-Frangipani Restaurant is named after the frangipani flower seen throughout the hotel garden. It is open daily from 10:00 to 23:00, serving European and Asian dishes à la carte all day.
+Frangipani Restaurant is open daily from 10:00 to 23:00, serving European and Asian dishes à la carte all day.
 
 ## Lily Lounge
 
-Lily Lounge is open daily from 17:00 to 23:00. It serves cocktails, including local fruit cocktails, shakes and juices, plus beer, wine and light snacks and finger food.
+Lily Lounge is open daily from 17:00 to 23:00. It serves cocktails, beer, wine and light snacks.
 
-## Lobby Lounge and Lobby Bar
+## Lobby Lounge
 
-The Lobby Lounge and Lobby Bar are open daily from 9:00 to 23:00 and serve wine, aperitifs and cocktails.
+Lobby Lounge is open daily from 9:00 to 23:00.
 
 ## Pool Bar
 

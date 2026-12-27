@@ -2,10 +2,14 @@
 
 Everything in ``data/knowledge_base/`` is chunked, embedded and retrieved by the
 RAG bot, so any text that survives here can reach a guest. These tests fail if
-internal team notes, internal Telegram handles, stale 25 December facts, or
-unconfirmed discounts are written back into the knowledge base.
+internal team notes, internal Telegram handles, stale 25 December facts,
+unconfirmed discounts or off-list details that are not in the guest information
+are written back into the knowledge base.
 
-The source of truth is the hotel's guest information dated 26 December 2026.
+The only allowed source is the guest-facing part of the hotel's guest
+information dated 26 December 2026 (the version with the Studio Room season
+months). Details from the website, the older fact sheet or any other source must
+not appear, including the extras flagged in the 26 December 2026 bot test report.
 """
 
 from __future__ import annotations
@@ -47,6 +51,64 @@ FORBIDDEN_TEXT = {
     "stale cooking wording 'confirm the final price'": re.compile(
         r"confirm the final price", re.IGNORECASE
     ),
+    # Off-list details flagged in the 26 December 2026 bot test report. They are
+    # not stated in the 26 December 2026 guest information; they came from the
+    # older fact sheet, the hotel website or the model itself, and must never be
+    # in the knowledge base.
+    "off-list Tong Tara seating capacity 150": re.compile(
+        r"\b(?:seats?\s+(?:up\s+to\s+)?150\b|150\s+(?:guests?|people|seats?|covers)\b)",
+        re.IGNORECASE,
+    ),
+    "off-list Tong Tara meaning Golden River": re.compile(
+        r"\bGolden\s+River\b", re.IGNORECASE
+    ),
+    "off-list ground floor claim": re.compile(r"\bground\s+floor\b", re.IGNORECASE),
+    "off-list pool size 119 m²": re.compile(r"\b119\b"),
+    "off-list hair dryer": re.compile(r"\bhair[-\s]?dryer\b", re.IGNORECASE),
+    "off-list Frangipani flower/garden naming": re.compile(
+        r"(?:\bfrangipani\s+flower\b"
+        r"|\bnamed\s+after\b[^.\n]{0,60}\bfrangipani\b"
+        r"|\bhotel[\s-]+garden\b)",
+        re.IGNORECASE,
+    ),
+    "off-list dial 0 from room phone": re.compile(r"\bdial\s+0\b", re.IGNORECASE),
+    "off-list Guest Relations languages": re.compile(
+        r"(?:\bguest\s+relations\b|\bFrench\b|\bJapanese\b)", re.IGNORECASE
+    ),
+    "off-list concierge temple pass purchase": re.compile(
+        r"\bconcierge\b[^.\n]{0,100}\b(?:temple\s+pass(?:es)?|pass(?:es)?)\b",
+        re.IGNORECASE,
+    ),
+    "off-list duvet setup (soft or feather)": re.compile(r"\bduvet\b", re.IGNORECASE),
+    "off-list shakes and juices": re.compile(
+        r"\b(?:shakes?|juices?)\b", re.IGNORECASE
+    ),
+    # Other fact-sheet or website details that are not in the guest information.
+    "off-list room amenity 220V power supply": re.compile(
+        r"\b220\s*V\b", re.IGNORECASE
+    ),
+    "off-list room amenity smoke detector": re.compile(
+        r"\bsmoke\s+detector\b", re.IGNORECASE
+    ),
+    "off-list room amenity international direct dialing": re.compile(
+        r"\binternational\s+direct\s+dialing\b", re.IGNORECASE
+    ),
+    "off-list suite detail separate shower cubicle": re.compile(
+        r"\bshower\s+cubicle\b", re.IGNORECASE
+    ),
+    "off-list lounge extras local fruit cocktails / finger food": re.compile(
+        r"\b(?:local\s+fruit\s+cocktails?|finger\s+food)\b", re.IGNORECASE
+    ),
+    "off-list Tara Spa philosophy details": re.compile(
+        r"(?:\bfour\s+(?:vital\s+)?elements\b|\bTara\b\s+means\s+[\"“]?Water)",
+        re.IGNORECASE,
+    ),
+    "off-list services evening turn-down / shoe shine": re.compile(
+        r"(?:\bevening\s+turn[-\s]?down\b|\bshoe\s*shine\b)", re.IGNORECASE
+    ),
+    "off-list website sustainability programme": re.compile(
+        r"(?:\bsustainabilit(?:y|ies)\b|\bsaving\s+water\b)", re.IGNORECASE
+    ),
 }
 
 # Frangipani Restaurant is confirmed open 10:00 to 23:00 (26 Dec 2026 document).
@@ -60,6 +122,13 @@ FRANGIPANI_STALE_HOURS = re.compile(r"10:00\s*(?:to|until|[-–—])\s*22:00", r
 COOKING_SPA_DISCOUNT = re.compile(
     r"\b20\s*%[^.\n%]{0,60}\b(?:spa|massages?|treatments?)\b",
     re.IGNORECASE,
+)
+
+# The Winter Getaway Package states that the temple pass is NOT included. Any
+# claim that the pass is included is not in the 26 December 2026 guest
+# information and must fail the guard.
+AFFIRMATIVE_TEMPLE_PASS = re.compile(
+    r"\btemple\s+pass\b(?![^.\n]{0,40}\bnot\s+included\b)", re.IGNORECASE
 )
 
 # Guest-facing Telegram handles approved for the knowledge base.
@@ -93,8 +162,6 @@ REQUIRED_FACTS: dict[str, tuple[str, ...]] = {
         "the front desk is @taraangkor.",
         "@taraangkorchannel",
         "t.me/taraangkorchannel",
-        "## Sustainability and Environment",
-        "saving water, saving energy, and reducing solid waste",
     ),
     "02_rooms_and_suites.md": (
         "213 rooms and suites",
@@ -171,9 +238,10 @@ REQUIRED_FACTS: dict[str, tuple[str, ...]] = {
     "04_dining_and_bars.md": (
         "Tong Tara Restaurant is open daily from 6:00 to 22:00",
         "Breakfast is served daily from 6:00 to 10:00",
-        "It is open daily from 10:00 to 23:00",
+        "Frangipani Restaurant is open daily from 10:00 to 23:00",
         "Lily Lounge is open daily from 17:00 to 23:00",
-        "The Lobby Lounge and Lobby Bar are open daily from 9:00 to 23:00",
+        "It serves cocktails, beer, wine and light snacks.",
+        "Lobby Lounge is open daily from 9:00 to 23:00",
         "Pool Bar is open daily from 6:00 to 22:00",
         "$125 per couple",
         "18:00 to 21:00",
@@ -456,6 +524,25 @@ def test_cooking_class_section_states_confirmed_prices_and_spa_discount() -> Non
     assert not COOKING_SPA_DISCOUNT.search(text)
 
 
+def test_winter_getaway_section_states_temple_pass_is_not_included() -> None:
+    sections = _sections_matching("03_packages.md", r"Winter\s+Getaway", headings_only=True)
+    assert sections, "03_packages.md has no Winter Getaway section"
+    text = "\n".join(block for _, block in sections)
+    assert "The temple pass is not included." in text
+    assert not AFFIRMATIVE_TEMPLE_PASS.search(text)
+
+
+def test_temple_pass_is_never_stated_as_included() -> None:
+    sections = _kb_sections(r"temple\s+pass")
+    assert sections, "no knowledge base section mentions the temple pass"
+    offenders = [
+        f"{name} -> {heading}"
+        for name, heading, block in sections
+        if AFFIRMATIVE_TEMPLE_PASS.search(block)
+    ]
+    assert not offenders, f"the temple pass is not included, never included: {offenders}"
+
+
 @pytest.mark.parametrize(
     ("label", "bad_text"),
     [
@@ -477,6 +564,81 @@ def test_cooking_class_section_states_confirmed_prices_and_spa_discount() -> Non
             "stale cooking wording 'confirm the final price'",
             "Please confirm the final price with the hotel.",
         ),
+        (
+            "off-list Tong Tara seating capacity 150",
+            "Tong Tara Restaurant seats up to 150 guests.",
+        ),
+        (
+            "off-list Tong Tara seating capacity 150",
+            "Tong Tara Restaurant can seat 150 people.",
+        ),
+        ("off-list Tong Tara meaning Golden River", 'Tong Tara means "Golden River".'),
+        ("off-list ground floor claim", "Tong Tara Restaurant is on the ground floor."),
+        (
+            "off-list pool size 119 m²",
+            "The swimming pool with Jacuzzi measures 119 m².",
+        ),
+        ("off-list hair dryer", "Each room has a hair dryer."),
+        (
+            "off-list Frangipani flower/garden naming",
+            "Frangipani Restaurant is named after the frangipani flower seen throughout "
+            "the hotel garden.",
+        ),
+        (
+            "off-list dial 0 from room phone",
+            "Dial 0 from your room phone for assistance.",
+        ),
+        (
+            "off-list Guest Relations languages",
+            "Guest Relations staff speaking English, French, Japanese and Thai.",
+        ),
+        (
+            "off-list concierge temple pass purchase",
+            "The concierge can help buy the temple pass.",
+        ),
+        ("off-list concierge temple pass purchase", "The concierge buys temple passes."),
+        (
+            "off-list duvet setup (soft or feather)",
+            "Superior Rooms have a soft duvet setup.",
+        ),
+        (
+            "off-list duvet setup (soft or feather)",
+            "Every Suite has a feather duvet setup.",
+        ),
+        (
+            "off-list shakes and juices",
+            "Lily Lounge serves cocktails, shakes and juices.",
+        ),
+        (
+            "off-list room amenity 220V power supply",
+            "220V power supply, with adaptors and transformers available on request.",
+        ),
+        ("off-list room amenity smoke detector", "Smoke detector"),
+        (
+            "off-list room amenity international direct dialing",
+            "International direct dialing telephone",
+        ),
+        (
+            "off-list suite detail separate shower cubicle",
+            "Every Suite has a separate shower cubicle.",
+        ),
+        (
+            "off-list lounge extras local fruit cocktails / finger food",
+            "It serves local fruit cocktails and finger food.",
+        ),
+        (
+            "off-list Tara Spa philosophy details",
+            '"Tara" means "Water" and Tara Spa integrates the four elements.',
+        ),
+        (
+            "off-list services evening turn-down / shoe shine",
+            "Evening turn-down service",
+        ),
+        ("off-list services evening turn-down / shoe shine", "Shoe shine service"),
+        (
+            "off-list website sustainability programme",
+            "The hotel works on saving water and reducing waste.",
+        ),
     ],
 )
 def test_forbidden_patterns_catch_known_bad_text(label: str, bad_text: str) -> None:
@@ -491,6 +653,14 @@ def test_frangipani_stale_hours_guard_catches_bad_text() -> None:
 def test_cooking_spa_discount_guard_catches_bad_text() -> None:
     assert COOKING_SPA_DISCOUNT.search("Cooking class guests enjoy 20% off spa treatments")
     assert COOKING_SPA_DISCOUNT.search("Cooking class: 20% discount on massages")
+
+
+def test_affirmative_temple_pass_guard_catches_bad_text() -> None:
+    assert AFFIRMATIVE_TEMPLE_PASS.search(
+        "The temple pass is included in the Winter Getaway Package."
+    )
+    assert AFFIRMATIVE_TEMPLE_PASS.search("Winter Getaway includes the temple pass.")
+    assert not AFFIRMATIVE_TEMPLE_PASS.search("The temple pass is not included.")
 
 
 @pytest.mark.parametrize(
@@ -532,3 +702,18 @@ def test_confirmed_facts_do_not_trip_guards() -> None:
     assert _disallowed_handles("@taraangkorchannel") == []
     assert _disallowed_handles("reservation@taraangkorhotel.com") == []
     assert _disallowed_telegram_links("t.me/taraangkorchannel") == []
+    assert not AFFIRMATIVE_TEMPLE_PASS.search("The temple pass is not included.")
+    valid_texts = (
+        "The temple pass is not included.",
+        "| Tara Sunset | 150 min $110 | Body scrub, 60-minute massage and aroma facial |",
+        "The Private Candlelight Dinner is served in the Tara Spa Garden.",
+        "Candlelight dinner in the garden on the second night",
+        "Flowers and a cupcake for honeymoons and wedding anniversaries.",
+        "Water, candy, paper, pencils and flowers are also provided.",
+        "- Concierge",
+        "The hotel can arrange tours of Angkor Wat, Angkor Thom and Ta Prohm.",
+        "Tong Tara also serves lunch and dinner, including Khmer and Thai set menus.",
+    )
+    for text in valid_texts:
+        for label, pattern in FORBIDDEN_TEXT.items():
+            assert not pattern.search(text), f"{label!r} guard wrongly flagged {text!r}"

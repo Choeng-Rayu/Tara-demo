@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import pytest
+from telegram.error import BadRequest
 
 from app.bot.formatting import (
     MAX_TELEGRAM_MESSAGE_LENGTH,
     format_response_html,
+    format_response_plain,
     split_and_format_html,
     split_telegram_message,
+    telegram_text_length,
 )
 
 
@@ -37,6 +40,70 @@ def test_format_escapes_bold_inner_content() -> None:
     assert rendered == "<b>&lt;b&gt;nested&lt;/b&gt;</b>"
 
 
+def test_format_renders_single_asterisk_italic_without_leaking() -> None:
+    rendered = format_response_html("The price *is* 50 USD")
+    assert rendered == "The price <i>is</i> 50 USD"
+    assert "*" not in rendered
+
+
+def test_format_renders_common_emphasis_and_code() -> None:
+    rendered = format_response_html(
+        "**Bold** __also__ *italic* _មាន_ ~~old~~ `x < y`"
+    )
+    assert rendered == (
+        "<b>Bold</b> <b>also</b> <i>italic</i> <i>មាន</i> "
+        "<s>old</s> <code>x &lt; y</code>"
+    )
+
+
+def test_format_strips_khmer_trailing_dangling_double_asterisk() -> None:
+    rendered = format_response_html("សួស្តី សូមស្វាគមន៍ **")
+    assert "**" not in rendered
+    assert rendered.startswith("សួស្តី")
+    assert format_response_html("**សួស្តី**") == "<b>សួស្តី</b>"
+
+
+def test_format_strips_unmatched_opening_bold_marker() -> None:
+    rendered = format_response_html("**Rooms are from $50")
+    assert "**" not in rendered
+    assert rendered == "Rooms are from $50"
+
+
+def test_format_strips_dangling_single_asterisk_but_keeps_price_star() -> None:
+    assert format_response_html("**bold*") == "bold"
+    assert format_response_html("italic without open*") == "italic without open"
+    assert format_response_html("Total 50*") == "Total 50*"
+    assert format_response_html("a*b") == "a*b"
+
+
+def test_format_marker_only_text_has_no_visible_content() -> None:
+    assert format_response_html("****") == ""
+    assert format_response_plain("**") == ""
+    assert split_and_format_html("****") == ([""], [""])
+
+
+def test_format_keeps_literal_prices_arithmetic_identifiers_and_urls() -> None:
+    raw = (
+        "Rate $50 * 2 nights = $100; 3*4=12; 2**3=8; 2 ** 3 = 8; total 50*; "
+        "room_rate and max_guests; https://example.com/a_b?x=1*2"
+    )
+    rendered = format_response_html(raw)
+    assert rendered == raw
+    assert "room_rate" in rendered
+
+
+def test_format_escapes_untrusted_html_before_rendering_emphasis() -> None:
+    rendered = format_response_html(
+        '**<script>alert("x")</script>** <img src=x onerror=alert(1)>'
+    )
+    assert "<script>" not in rendered
+    assert "<img" not in rendered
+    assert rendered == (
+        '<b>&lt;script&gt;alert("x")&lt;/script&gt;</b> '
+        "&lt;img src=x onerror=alert(1)&gt;"
+    )
+
+
 def test_format_appends_sources_footer_escaped_and_italic() -> None:
     rendered = format_response_html("Answer", sources=["Rooms <FAQ>", "Spa & Wellness"])
     assert rendered.endswith("<i>📎 Rooms &lt;FAQ&gt; · Spa &amp; Wellness</i>")
@@ -46,6 +113,11 @@ def test_format_appends_sources_footer_escaped_and_italic() -> None:
 def test_format_ignores_empty_sources() -> None:
     assert format_response_html("Answer", sources=[]) == "Answer"
     assert format_response_html("Answer", sources=["", "   "]) == "Answer"
+
+
+def test_format_response_plain_strips_markdown_without_escaping() -> None:
+    plain = format_response_plain("**Rooms** & *Spa* <tag>", sources=["FAQ <x>"])
+    assert plain == "Rooms & Spa <tag>\n\n📎 FAQ <x>"
 
 
 def test_split_short_text_returns_single_chunk() -> None:
@@ -123,6 +195,86 @@ def test_split_and_format_html_handles_empty_text() -> None:
     html_chunks, plain_chunks = split_and_format_html("")
     assert html_chunks == [""]
     assert plain_chunks == [""]
+
+
+def test_split_and_format_html_keeps_cross_chunk_markup_valid() -> None:
+    text = "Prefix " + "**" + "bold " * 20 + "end**"
+    html_chunks, plain_chunks = split_and_format_html(text, max_length=20)
+
+    assert len(html_chunks) == len(plain_chunks) > 1
+    assert "".join(plain_chunks) == "Prefix " + "bold " * 20 + "end"
+    assert all("**" not in chunk for chunk in html_chunks)
+    assert any(chunk.startswith("<b>") for chunk in html_chunks[1:])
+    assert html_chunks[0].startswith("Prefix <b>")
+    for chunk in html_chunks:
+        assert chunk.count("<b>") == chunk.count("</b>")
+
+
+def test_split_and_format_html_plain_chunks_are_clean_fallback() -> None:
+    text = "**Rooms** & *Spa* <tag> " * 5
+    html_chunks, plain_chunks = split_and_format_html(text, max_length=30)
+
+    assert len(html_chunks) == len(plain_chunks) > 1
+    assert "".join(plain_chunks) == "Rooms & Spa <tag> " * 5
+    for chunk in plain_chunks:
+        assert "*" not in chunk
+        assert "<b>" not in chunk
+        assert "&amp;" not in chunk
+
+
+def test_split_and_format_html_respects_telegram_limit_with_markup_and_emoji() -> None:
+    text = ("**🏨 Room** " + "សួស្តី " * 5 + "*Spa* ") * 200
+    html_chunks, plain_chunks = split_and_format_html(text)
+
+    assert len(plain_chunks) > 1
+    assert "".join(plain_chunks) == format_response_plain(text)
+    assert all(
+        telegram_text_length(chunk) <= MAX_TELEGRAM_MESSAGE_LENGTH
+        for chunk in html_chunks
+    )
+
+
+class _RejectHtmlMessage:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    async def reply_text(self, text: str, **kwargs: object) -> None:
+        self.calls.append((text, kwargs))
+        if kwargs.get("parse_mode") is not None:
+            raise BadRequest("Can't parse entities")
+
+
+async def test_send_safe_reply_plain_fallback_is_clean() -> None:
+    from app.bot.handlers import send_safe_reply
+
+    message = _RejectHtmlMessage()
+    await send_safe_reply(message, "**Rooms** & *Spa*", sources=["FAQ <x>"])
+
+    assert len(message.calls) == 2
+    fallback_text, fallback_kwargs = message.calls[1]
+    assert fallback_kwargs["parse_mode"] is None
+    assert fallback_text == "Rooms & Spa\n\n📎 FAQ <x>"
+
+
+class _RecordingMessage:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    async def reply_text(self, text: str, **kwargs: object) -> None:
+        self.calls.append((text, kwargs))
+
+
+async def test_send_safe_reply_replaces_marker_only_text_with_fallback() -> None:
+    from app.bot.handlers import send_safe_reply
+
+    message = _RecordingMessage()
+    await send_safe_reply(message, "****")
+
+    assert len(message.calls) == 1
+    sent_text, sent_kwargs = message.calls[0]
+    assert sent_text.strip()
+    assert sent_text != ""
+    assert sent_kwargs["parse_mode"] is not None
 
 
 async def test_rate_limiter_allows_within_window() -> None:

@@ -2,7 +2,7 @@
 
 ## Swimming pool
 
-The hotel has a swimming pool with a Jacuzzi, measuring 119 m². The pool closes at 22:00.
+The hotel has a swimming pool with a Jacuzzi. The pool closes at 22:00.
 
 ## Gym and Fitness Center
 
@@ -14,7 +14,7 @@ The sauna and steam room are open daily from 8:00 to 22:00.
 
 ## Tara Spa
 
-"Tara" means "Water". Tara Spa offers a holistic balance of body, mind and spirit, integrating the four elements: Earth, Water, Wind and Fire. Tara Spa is open daily from 9:00 to 22:00. Booking in advance is recommended.
+Tara Spa is open daily from 9:00 to 22:00. Booking in advance is recommended.
 
 ### Massages
 

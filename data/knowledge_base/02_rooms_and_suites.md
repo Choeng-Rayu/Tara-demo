@@ -26,13 +26,9 @@ The website lists suites for 2 to 4 guests, from 57 m².
 - Free drinking water
 - Bathrobe and slippers
 - Toiletries
-- Hair dryer
 - Umbrella
 - Alarm clock
 - 110V adapter
-- 220V power supply, with adaptors and transformers available on request
-- Smoke detector
-- International direct dialing telephone
 - Iron and ironing board available on request
 - A free welcome drink
 
@@ -49,7 +45,7 @@ Studio Rooms are 30 m², are for 1 to 2 guests and are designed for guests on a 
 
 ## Superior Room
 
-Superior Rooms are 30 m² and are for 2 to 3 guests. Superior Rooms have a soft duvet setup.
+Superior Rooms are 30 m² and are for 2 to 3 guests.
 
 - Superior Double: one double bed
 - Superior Twin: two single beds
@@ -57,14 +53,14 @@ Superior Rooms are 30 m² and are for 2 to 3 guests. Superior Rooms have a soft 
 
 ## Deluxe Room
 
-Deluxe Rooms are 35 m² and are for 2 to 3 guests. Each Deluxe Room has a writing desk, a separate shower and bathtub, and a soft duvet setup.
+Deluxe Rooms are 35 m² and are for 2 to 3 guests. Each Deluxe Room has a writing desk, and a separate shower and bathtub.
 
 - Deluxe Double: one king bed
 - Deluxe Twin: two single beds
 
 ## Suites
 
-Suites are for 2 to 4 guests and start at 57 m². Every Suite has at least two separate rooms, two LCD televisions, a private dining area, a separate shower cubicle and a feather duvet setup.
+Suites are for 2 to 4 guests and start at 57 m². Every Suite has at least two separate rooms, two LCD televisions and a private dining area.
 
 ### Executive Suite
 

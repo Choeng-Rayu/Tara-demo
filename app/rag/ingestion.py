@@ -10,7 +10,7 @@ from typing import Any
 from app.db.repository import ChunkInput
 from app.rag.chunking import chunk_markdown
 from app.rag.embeddings import verify_embedding_compatibility
-from app.rag.loaders import LoadedDocument, load_directory
+from app.rag.loaders import DocumentLoadError, LoadedDocument, load_directory
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,13 @@ async def ingest_directory(
         )
         return report
 
-    documents = load_directory(target_dir, skip_readme=True)
+    try:
+        documents = load_directory(target_dir, skip_readme=True, strict=True)
+    except DocumentLoadError as exc:
+        logger.error("Knowledge base load failed; aborting ingestion: %s", exc)
+        report.errors.append(str(exc))
+        return report
+
     report.scanned = len(documents)
     if not documents:
         logger.warning("No supported documents found in %s; skipping ingestion.", target_dir)
@@ -92,7 +98,7 @@ async def ingest_directory(
         report.ingested += 1
         report.total_chunks += chunk_count
 
-    if prune:
+    if prune and not report.errors:
         report.pruned = await _prune_stale_documents(
             repo, {document.source_path for document in documents}
         )

@@ -34,7 +34,12 @@ from app.bot.booking import (
     start_booking_command,
     start_menu_keyboard,
 )
-from app.bot.formatting import format_response_html, split_and_format_html
+from app.bot.formatting import (
+    format_response_html,
+    format_response_plain,
+    split_and_format_html,
+    telegram_text_length,
+)
 from app.rag.audio import is_non_speech_transcript
 
 logger = logging.getLogger(__name__)
@@ -212,7 +217,7 @@ async def send_safe_reply(
     ``reply_markup`` is attached to the last chunk only, on both the HTML path
     and the plain-text fallback path.
     """
-    if not text or not text.strip():
+    if not text or not text.strip() or not format_response_plain(text).strip():
         text = "I don't have an answer for that right now. Please contact the hotel for assistance."
 
     html_chunks, plain_chunks = split_and_format_html(
@@ -514,8 +519,9 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             voice_io = io.BytesIO(speech_bytes)
             voice_io.name = "reply.ogg"
             caption_html = format_response_html(reply.answer, sources=sources)
+            has_visible_answer = bool(format_response_plain(reply.answer).strip())
             try:
-                if len(caption_html) <= 1024:
+                if has_visible_answer and telegram_text_length(caption_html) <= 1024:
                     try:
                         await message.reply_voice(
                             voice=voice_io,
@@ -531,6 +537,23 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                             "Telegram rejected voice caption; sending voice and text separately."
                         )
                         voice_io.seek(0)
+                        caption_plain = format_response_plain(reply.answer, sources=sources)
+                        if has_visible_answer and telegram_text_length(caption_plain) <= 1024:
+                            try:
+                                await message.reply_voice(
+                                    voice=voice_io,
+                                    caption=caption_plain,
+                                    reply_markup=markup,
+                                )
+                                return
+                            except BadRequest as plain_exc:
+                                if "forbidden" in str(plain_exc).lower():
+                                    raise
+                                logger.warning(
+                                    "Telegram rejected plain voice caption; "
+                                    "sending voice and text separately."
+                                )
+                                voice_io.seek(0)
                         await message.reply_voice(voice=voice_io)
                 else:
                     await message.reply_voice(voice=voice_io)

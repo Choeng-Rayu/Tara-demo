@@ -6,7 +6,10 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from app.rag.loaders import (
+    DocumentLoadError,
     LoadedDocument,
     compute_content_hash,
     extract_title,
@@ -220,3 +223,55 @@ def test_zip_based_docx_failure_is_skipped(tmp_path: Path) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("not-a-doc", "nope")
     assert load_document(path, base_dir=tmp_path) is None
+
+
+def test_strict_load_directory_rejects_unloadable_file_alongside_valid_files(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "01_overview.md").write_text(
+        "# Overview\n\nGuest information.\n", encoding="utf-8"
+    )
+    (tmp_path / "README.md").write_text("# Internal\n\nSkip me.\n", encoding="utf-8")
+    with zipfile.ZipFile(tmp_path / "corrupt.docx", "w") as archive:
+        archive.writestr("not-a-doc", "nope")
+
+    documents = load_directory(tmp_path)
+
+    assert [document.source_path for document in documents] == ["01_overview.md"]
+    with pytest.raises(DocumentLoadError, match="corrupt.docx"):
+        load_directory(tmp_path, strict=True)
+
+
+def test_strict_load_document_rejects_empty_supported_file(tmp_path: Path) -> None:
+    path = tmp_path / "empty.md"
+    path.write_text("   \n", encoding="utf-8")
+
+    assert load_document(path, base_dir=tmp_path) is None
+    with pytest.raises(DocumentLoadError, match="empty.md"):
+        load_document(path, base_dir=tmp_path, strict=True)
+
+
+def test_strict_load_document_rejects_unreadable_supported_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    path = tmp_path / "broken.md"
+    path.write_text("# Broken\n\nContent.\n", encoding="utf-8")
+
+    def boom(self, *args, **kwargs):
+        raise OSError("disk error")
+
+    monkeypatch.setattr(Path, "read_text", boom)
+    with pytest.raises(DocumentLoadError, match="broken.md"):
+        load_document(path, base_dir=tmp_path, strict=True)
+
+
+def test_strict_load_directory_keeps_missing_dir_and_skip_rules(tmp_path: Path) -> None:
+    assert load_directory(tmp_path / "does_not_exist", strict=True) == []
+
+    (tmp_path / "README.md").write_text("# Internal\n\nSkip me.\n", encoding="utf-8")
+    (tmp_path / "image.png").write_bytes(b"\x89PNG\r\n")
+    (tmp_path / "valid.md").write_text("# Valid\n\nGuest details.\n", encoding="utf-8")
+
+    documents = load_directory(tmp_path, strict=True)
+
+    assert [document.source_path for document in documents] == ["valid.md"]

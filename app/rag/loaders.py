@@ -19,6 +19,10 @@ DEFAULT_SKIPPED_FILENAMES: frozenset[str] = frozenset({"readme.md"})
 _H1_PATTERN = re.compile(r"^#\s+(.+?)\s*#*\s*$", re.MULTILINE)
 
 
+class DocumentLoadError(RuntimeError):
+    """Raised when a supported knowledge base file cannot be loaded."""
+
+
 @dataclass(frozen=True)
 class LoadedDocument:
     """A single plain-text document extracted from the knowledge base."""
@@ -59,11 +63,13 @@ def load_document(
     *,
     base_dir: str | Path | None = None,
     skip_readme: bool = True,
+    strict: bool = False,
 ) -> LoadedDocument | None:
     """Load one knowledge base file.
 
     Returns ``None`` for unsupported, skipped (``README.md``), unreadable or
-    empty documents.
+    empty documents. When ``strict`` is true, unreadable or empty supported
+    documents raise ``DocumentLoadError`` instead.
     """
     file_path = Path(path)
     if not file_path.is_file():
@@ -75,16 +81,22 @@ def load_document(
     if skip_readme and file_path.name.lower() in DEFAULT_SKIPPED_FILENAMES:
         return None
 
+    source_path = _relative_source_path(file_path, base_dir)
     try:
         text, extra_metadata = _extract_text(file_path, suffix)
-    except Exception:
+    except Exception as exc:
+        if strict:
+            raise DocumentLoadError(
+                f"Failed to load {source_path}: {exc}"
+            ) from exc
         return None
 
     text = normalize_text(text)
     if not text:
+        if strict:
+            raise DocumentLoadError(f"Failed to load {source_path}: document is empty.")
         return None
 
-    source_path = _relative_source_path(file_path, base_dir)
     title = extract_title(text, file_path.stem) if suffix == ".md" else file_path.stem
     metadata: dict[str, Any] = {"extension": suffix, "size_bytes": file_path.stat().st_size}
     metadata.update(extra_metadata)
@@ -102,10 +114,13 @@ def load_directory(
     kb_dir: str | Path,
     *,
     skip_readme: bool = True,
+    strict: bool = False,
 ) -> list[LoadedDocument]:
     """Load every supported document under ``kb_dir`` in deterministic order.
 
-    Missing directories and unreadable files are skipped gracefully.
+    Missing directories, unsupported files and skipped ``README.md`` files are
+    ignored. Unreadable or empty files are skipped unless ``strict`` is true,
+    in which case they raise ``DocumentLoadError``.
     """
     base = Path(kb_dir)
     if not base.is_dir():
@@ -118,7 +133,9 @@ def load_directory(
             continue
         if any(part == "__pycache__" for part in relative_parts):
             continue
-        document = load_document(path, base_dir=base, skip_readme=skip_readme)
+        document = load_document(
+            path, base_dir=base, skip_readme=skip_readme, strict=strict
+        )
         if document is not None:
             documents.append(document)
 

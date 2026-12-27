@@ -1,6 +1,8 @@
 # Tara Angkor Hotel Bot — Test Question Results
 
-Live evaluation run on **2026-12-26** against the updated **26 Dec 2026** guest-facing knowledge base (6 guest-facing files, 66 chunks ingested) in **`full_doc`** mode using **`gpt-6-luna`** with **`max_tokens=2000`**.
+> **ARCHIVED — not current.** This 26 December 2026 run was against the pre-cleanup knowledge base (66 chunks), before the 27 December 2026 Part-1-only KB cleanup. It does not verify the current KB. Re-ingest and re-run the 14 questions; current rules and excluded details are in `docs/INTERNAL_TEAM_NOTES.md` sections 5 and 2.4.
+
+Live evaluation run on **2026-12-26** against the updated **26 Dec 2026** guest-facing knowledge base (6 guest-facing files, 66 chunks ingested) in **`full_doc`** mode using **`gpt-6-luna`** with **`max_tokens=2000**.
 
 - **Result:** **14 / 14 PASS** (11 English + 3 Khmer)
 - **Truncations (`finish_reason=length`):** **0** (all 14 finished with `stop`)

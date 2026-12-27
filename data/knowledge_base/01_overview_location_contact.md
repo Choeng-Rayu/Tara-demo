@@ -15,10 +15,6 @@ Tara Angkor Hotel is a 4-star hotel in Siem Reap, Cambodia. It has welcomed gues
 - Sauna and steam room
 - Tara Spa
 
-## Sustainability and Environment
-
-Tara Angkor Hotel works to reduce its environmental impact through programs focused on saving water, saving energy, and reducing solid waste. The hotel invites guests to participate in these programs during their stay.
-
 ## Location of Tara Angkor Hotel
 
 Address: Preah Sihanouk Avenue (the road to Angkor Wat), Siem Reap, Cambodia.

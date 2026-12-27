@@ -24,13 +24,17 @@ from app.rag.service import RagService
 logger = logging.getLogger(__name__)
 
 
-async def _close_llm(llm: object) -> None:
-    """Close the LLM client regardless of whether it uses sync or async close."""
-    aclose = getattr(llm, "aclose", None)
+class StartupIngestionError(RuntimeError):
+    """Raised when configured startup ingestion fails or leaves an unusable index."""
+
+
+async def _close_resource(resource: object) -> None:
+    """Close a client resource regardless of whether it uses sync or async close."""
+    aclose = getattr(resource, "aclose", None)
     if aclose is not None:
         await aclose()
         return
-    close = getattr(llm, "close", None)
+    close = getattr(resource, "close", None)
     if close is not None:
         result = close()
         if hasattr(result, "__await__"):
@@ -40,6 +44,46 @@ async def _close_llm(llm: object) -> None:
 async def _verify_embeddings(repo: Repository, embedder: object) -> None:
     """Verify stored chunk embeddings match the configured embedder, if any exist."""
     await verify_embedding_compatibility(repo, embedder)
+
+
+async def _run_startup_ingestion(
+    repo: Repository, embedder: object, settings: Settings
+) -> None:
+    """Run configured startup ingestion and fail hard on errors or an empty index."""
+    try:
+        report = await ingest_directory(repo, embedder, settings, prune=True)
+    except Exception as exc:
+        raise StartupIngestionError(f"Startup ingestion failed: {exc}") from exc
+
+    logger.info("Auto-ingest report: %s", report)
+
+    errors = list(getattr(report, "errors", ()) or ())
+    if errors:
+        detail = "; ".join(str(error) for error in errors)
+        raise StartupIngestionError(
+            f"Startup ingestion reported document errors: {detail}"
+        )
+
+    scanned = int(getattr(report, "scanned", 0) or 0)
+    if scanned <= 0:
+        kb_dir = getattr(settings, "kb_dir", None)
+        raise StartupIngestionError(
+            f"Startup ingestion found no knowledge base documents in {kb_dir!r}."
+        )
+
+    chunk_count = await repo.count_chunks()
+    if chunk_count <= 0:
+        raise StartupIngestionError(
+            "Startup ingestion left no indexed chunks; refusing to start with an empty index."
+        )
+
+    logger.info(
+        "Startup ingestion verified: %d scanned, %d ingested, %d skipped, %d indexed chunks.",
+        scanned,
+        int(getattr(report, "ingested", 0) or 0),
+        int(getattr(report, "skipped", 0) or 0),
+        chunk_count,
+    )
 
 
 @asynccontextmanager
@@ -55,6 +99,7 @@ async def lifespan(app: FastAPI):
     app.state.telegram_app = None
 
     pool = None
+    embedder = None
     llm = None
     telegram_app = None
 
@@ -71,15 +116,7 @@ async def lifespan(app: FastAPI):
         await _verify_embeddings(repo, embedder)
 
         if settings.auto_ingest_on_startup:
-            try:
-                report = await ingest_directory(repo, embedder, settings, prune=True)
-                logger.info("Auto-ingest report: %s", report)
-            except FileNotFoundError:
-                logger.warning(
-                    "Knowledge base directory not found; skipping auto-ingest."
-                )
-            except Exception:
-                logger.exception("Auto-ingest failed; continuing with existing data.")
+            await _run_startup_ingestion(repo, embedder, settings)
 
         llm = RayuCodeLLM(settings)
         app.state.llm = llm
@@ -103,9 +140,14 @@ async def lifespan(app: FastAPI):
                 logger.exception("Error while stopping Telegram bot.")
         if llm is not None:
             try:
-                await _close_llm(llm)
+                await _close_resource(llm)
             except Exception:
                 logger.exception("Error while closing LLM client.")
+        if embedder is not None:
+            try:
+                await _close_resource(embedder)
+            except Exception:
+                logger.exception("Error while closing embedder.")
         if pool is not None:
             try:
                 await close_pool(pool)
