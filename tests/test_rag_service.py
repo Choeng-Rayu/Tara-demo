@@ -780,6 +780,58 @@ async def test_service_persists_only_completed_regenerated_answer() -> None:
     assert partial not in repo.message_calls[1]["content"]
 
 
+@pytest.mark.parametrize(
+    ("mode", "question", "unsupported", "complete"),
+    [
+        (
+            "full_doc",
+            "What time is breakfast served, and where is it?",
+            "Breakfast is served from 6:00 to 10:00 at Tong Tara Restaurant, "
+            "on the ground floor of the hotel.",
+            "Breakfast is served daily from 6:00 to 10:00 at Tong Tara Restaurant.",
+        ),
+        (
+            "hybrid",
+            "តើអាហារពេលព្រឹកបម្រើនៅម៉ោងប៉ុន្មាន? តើព្រលានយន្តហោះនៅឆ្ងាយប៉ុន្មាន?",
+            "អាហារពេលព្រឹកបម្រើពីម៉ោង 6:00 ដល់ 10:00 នៅ Tong Tara Restaurant ជាន់ផ្ទាល់ដី។",
+            "អាហារពេលព្រឹកបម្រើពីម៉ោង 6:00 ដល់ 10:00 នៅ Tong Tara Restaurant។ "
+            "ការធ្វើដំណើរទៅព្រលានយន្តហោះចំណាយពេលប្រហែល 45 នាទីដោយរថយន្ត។",
+        ),
+    ],
+)
+async def test_unpublished_floor_is_regenerated_before_sending_or_persisting(
+    mode: str, question: str, unsupported: str, complete: str
+) -> None:
+    llm, calls = _llm_with_responses(_completion(unsupported), _completion(complete))
+    repo = _FakeRepo(chunks=[_Chunk(id=uuid4(), title="Tara Angkor Hotel — Dining")])
+    service, _, _ = _service(repo, llm=llm, settings=_settings(rag_mode=mode, kb_dir=str(KB_DIR)))
+
+    reply = await service.answer(1, 2, question)
+
+    assert reply.answer == complete
+    assert repo.message_calls[1]["content"] == complete
+    assert len(calls) == 2
+    assert calls[1]["max_tokens"] == calls[0]["max_tokens"]
+    assert "floor" in calls[1]["messages"][-1]["content"].lower()
+    assert unsupported not in str(calls[1]["messages"])
+
+
+async def test_repeated_unpublished_floor_uses_safe_fallback_within_retry_budget() -> None:
+    unsupported = "Breakfast is at Tong Tara Restaurant on the **ground**-**floor**."
+    llm, calls = _llm_with_responses(_completion(unsupported))
+    repo = _FakeRepo()
+    service, _, _ = _service(
+        repo, llm=llm, settings=_settings(rag_mode="full_doc", kb_dir=str(KB_DIR))
+    )
+
+    reply = await service.answer(1, 2, "Where is breakfast served?")
+
+    assert reply.answer != unsupported
+    assert RESERVATIONS_CONTACT in reply.answer
+    assert repo.message_calls[1]["content"] == reply.answer
+    assert len(calls) == MAX_ANSWER_ATTEMPTS
+
+
 async def test_out_of_route_khmer_retries_through_real_wrapper_and_persists_complete() -> None:
     """Out-of-route Khmer through RayuCodeLLM with mocked completions."""
     partial = "**អាហារព្រឹក៖** បម្រើពីម៉ោង 6:00 ... ដល់"

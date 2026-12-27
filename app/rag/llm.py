@@ -24,6 +24,10 @@ _FOLLOW_UP_RE = re.compile(
     re.IGNORECASE,
 )
 _KHMER_FOLLOW_UP_MARKERS = ("វា", "នោះ", "ចុះ", "ផង", "ទៀត", "ដដែល", "មួយណា")
+_UNPUBLISHED_GROUND_FLOOR_RE = re.compile(
+    r"\bground[\s\-‐‑–—]+floor\b|ជាន់\s*(?:ផ្ទាល់|ជាប់)\s*ដី", re.IGNORECASE
+)
+_ANSWER_FORMAT_MARKERS = str.maketrans("", "", "*_~`\u200b")
 
 _SYSTEM_PROMPT_TEMPLATE = """\
 You are the warm, friendly and polished Customer Support Concierge for Tara Angkor Hotel, a
@@ -81,6 +85,9 @@ GROUNDING
   live room availability, discounts, refund policy, or concierge capabilities (such as
   buying or arranging temple passes) unless <context> explicitly states them; if a policy
   is not in <context>, say it is not published and share the hotel contact.
+- When asked where and when breakfast is served, give the published restaurant name and
+  hours. Do not add a floor, level or indoor directions. If specifically asked which floor,
+  say that the floor is not published.
 - You cannot make, modify or cancel bookings, and you cannot check live room availability.
   For bookings, changes, cancellations or live availability, warmly direct the guest to
   {contact} once. If the guest asks to book a room type that is in <context>, follow the
@@ -177,6 +184,12 @@ _LENGTH_RETRY_PROMPT = (
     "Your previous answer was cut off by the length limit. Start again from the "
     "beginning, much shorter, and prioritize only the essential facts. Do not continue "
     "the cut-off text."
+)
+_GROUND_FLOOR_RETRY_PROMPT = (
+    "Regenerate the full answer from the approved context without naming a floor or level "
+    "inside the hotel. Keep the verified venue, breakfast hours and any other facts the guest "
+    "asked for. If asked which floor, say that the floor is not published without repeating "
+    "a suggested floor."
 )
 
 
@@ -302,6 +315,17 @@ class RayuCodeLLM:
                     *messages,
                     {"role": "system", "content": _LENGTH_RETRY_PROMPT},
                 ]
+                continue
+
+            if _UNPUBLISHED_GROUND_FLOOR_RE.search(content.translate(_ANSWER_FORMAT_MARKERS)):
+                logger.warning(
+                    "LLM answer included an unpublished floor (attempt=%s/%s).",
+                    attempt,
+                    MAX_ANSWER_ATTEMPTS,
+                )
+                if attempt >= MAX_ANSWER_ATTEMPTS:
+                    raise IncompleteGenerationError("unpublished_floor", attempts=attempt)
+                messages = [*messages, {"role": "system", "content": _GROUND_FLOOR_RETRY_PROMPT}]
                 continue
 
             if attempt > 1:
