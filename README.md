@@ -181,6 +181,10 @@ See `.env.example` for the full, documented list. Highlights:
 | `RAYUCODE_API_KEY` | (required) | LLM API key — rotate if leaked |
 | `RAYUCODE_BASE_URL` | `https://gateway.rayucode.com/v1` | OpenAI-compatible endpoint |
 | `RAYUCODE_MODEL` | `gpt-6-luna` | Chat completion model |
+| `VOICE_ENABLED` | `true` | Accept guest voice notes and reply (voice + text for English, text fallback for Khmer) |
+| `RAYUCODE_STT_MODEL` | `rayu-stt` | RayuCode speech-to-text model (English, Khmer, and ~75 languages via auto language detection) |
+| `RAYUCODE_TTS_MODEL` | `rayu-tts` | RayuCode text-to-speech model (`rayu-tts`); set empty to reply to voice notes with text only |
+| `RAYUCODE_TTS_VOICE` | `nova` | Voice on `rayu-tts` (`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`) — English-based voices |
 | `EMBEDDING_PROVIDER` | `local` | `local` (fastembed) or `openai` |
 | `EMBEDDING_MODEL` | `intfloat/multilingual-e5-small` | Embedding model |
 | `EMBEDDING_DIMENSION` | `384` | Embedding vector size |

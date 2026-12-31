@@ -35,8 +35,8 @@ class Settings(BaseSettings):
     rayucode_max_retries: int = 3
 
     voice_enabled: bool = True
-    rayucode_stt_model: str = "stt-smean"
-    rayucode_tts_model: str = ""
+    rayucode_stt_model: str = "rayu-stt"
+    rayucode_tts_model: str = "rayu-tts"
     rayucode_tts_voice: str = "nova"
     voice_max_duration_seconds: int = 120
 

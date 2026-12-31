@@ -16,6 +16,7 @@ _BULLET_RE = re.compile(r"[•]+")
 _LINE_DASH_RE = re.compile(r"^\s*(?:-\s*)+")
 _WHITESPACE_RE = re.compile(r"\s+")
 _NON_SPEECH_TAG_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]|\([^\)]{1,40}\))\s*$")
+_KHMER_SCRIPT_RE = re.compile(r"[\u1780-\u17ff\u19e0-\u19ff]")
 
 _AUDIO_MIME_TYPES = {
     ".ogg": "audio/ogg",
@@ -50,6 +51,11 @@ def is_non_speech_transcript(text: str) -> bool:
     """Return True for blank text or a lone ``[tone]``-style non-speech marker."""
     stripped = (text or "").strip()
     return not stripped or bool(_NON_SPEECH_TAG_RE.fullmatch(stripped))
+
+
+def is_khmer_script(text: str) -> bool:
+    """Return True if text contains Khmer script characters."""
+    return bool(_KHMER_SCRIPT_RE.search(text or ""))
 
 
 class RayuCodeAudioClient:
@@ -117,6 +123,11 @@ class RayuCodeAudioClient:
             return None
         speech_text = clean_text_for_speech(text)
         if not speech_text:
+            return None
+        # rayu-tts voices (nova, alloy, etc.) are English-based Piper voices and
+        # cannot read Khmer script. Return None so handle_voice sends a text reply.
+        if self.tts_model.startswith("rayu-tts") and is_khmer_script(speech_text):
+            logger.info("Skipping rayu-tts synthesis for Khmer text; replying with text only.")
             return None
 
         payload: dict[str, Any] = {

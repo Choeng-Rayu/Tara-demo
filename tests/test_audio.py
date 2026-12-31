@@ -21,6 +21,7 @@ from app.bot.handlers import (
 from app.rag.audio import (
     RayuCodeAudioClient,
     clean_text_for_speech,
+    is_khmer_script,
     is_non_speech_transcript,
 )
 
@@ -85,8 +86,8 @@ def _audio_settings(**overrides: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "rayucode_base_url": "https://gateway.example/v1",
         "rayucode_api_key": SecretStr("test-key"),
-        "rayucode_stt_model": "stt-smean",
-        "rayucode_tts_model": "",
+        "rayucode_stt_model": "rayu-stt",
+        "rayucode_tts_model": "rayu-tts",
         "rayucode_tts_voice": "nova",
         "rayucode_timeout_seconds": 5.0,
     }
@@ -121,7 +122,7 @@ async def test_transcribe_sends_multipart_file_and_auto_language() -> None:
     assert b'name="file"' in body
     assert b"voice.ogg" in body
     assert b'name="model"' in body
-    assert b"stt-smean" in body
+    assert b"rayu-stt" in body
     assert b'name="language"' not in body
 
 
@@ -157,6 +158,46 @@ async def test_transcribe_requires_stt_model() -> None:
 
     with pytest.raises(RuntimeError, match="RAYUCODE_STT_MODEL"):
         await client.transcribe(b"audio-bytes")
+
+
+# ---------------------------------------------------------------------------
+# Model defaults and Khmer TTS safety
+# ---------------------------------------------------------------------------
+
+
+def test_settings_default_models_are_rayucode_models() -> None:
+    from app.config import Settings
+
+    assert Settings.model_fields["rayucode_stt_model"].default == "rayu-stt"
+    assert Settings.model_fields["rayucode_tts_model"].default == "rayu-tts"
+    assert Settings.model_fields["rayucode_tts_voice"].default == "nova"
+
+
+def test_is_khmer_script_detects_khmer_and_ignores_english() -> None:
+    assert is_khmer_script("សួស្តី") is True
+    assert is_khmer_script("Breakfast 6am នៅទីនេះ") is True
+    assert is_khmer_script("Breakfast is served from 6am") is False
+    assert is_khmer_script("") is False
+
+
+async def test_synthesize_skips_khmer_text_for_rayu_tts_without_calling_api() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        calls.append(request)
+        return httpx.Response(200, content=b"audio")
+
+    client = _client(handler, _audio_settings(rayucode_tts_model="rayu-tts"))
+    assert await client.synthesize("**សួស្តី** សូមស្វាគមន៍មកកាន់ភោជនីយដ្ឋាន") is None
+    assert calls == []
+
+
+async def test_synthesize_still_sends_english_text_for_rayu_tts() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"opus-audio")
+
+    client = _client(handler, _audio_settings(rayucode_tts_model="rayu-tts"))
+    assert await client.synthesize("Breakfast is served until 10:00 AM.") == b"opus-audio"
 
 
 async def test_transcribe_raises_runtime_error_on_non_json_200() -> None:
@@ -200,12 +241,12 @@ async def test_synthesize_returns_audio_bytes_on_200() -> None:
         captured["json"] = request.content.decode("utf-8")
         return httpx.Response(200, content=b"OpusAudioBytes")
 
-    client = _client(handler, _audio_settings(rayucode_tts_model="tts-borey"))
+    client = _client(handler, _audio_settings(rayucode_tts_model="rayu-tts"))
     result = await client.synthesize("**Welcome** to Tara", response_format="opus")
 
     assert result == b"OpusAudioBytes"
     assert captured["url"].endswith("/audio/speech")
-    assert "tts-borey" in captured["json"]
+    assert "rayu-tts" in captured["json"]
     assert "Welcome" in captured["json"]
     assert "star" not in captured["json"]
 
@@ -215,7 +256,7 @@ async def test_synthesize_returns_none_on_error_status(status_code: int) -> None
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code, text="nope")
 
-    client = _client(handler, _audio_settings(rayucode_tts_model="tts-borey"))
+    client = _client(handler, _audio_settings(rayucode_tts_model="rayu-tts"))
     assert await client.synthesize("Hello") is None
 
 
@@ -293,14 +334,14 @@ class _FakeAudioClient:
         *,
         transcript: str = "What time is breakfast?",
         speech: bytes | None = b"speech-bytes",
-        tts_model: str = "tts-borey",
+        tts_model: str = "rayu-tts",
         fail_transcribe: bool = False,
     ) -> None:
         self.events = events
         self.transcript = transcript
         self.speech = speech
         self.tts_model = tts_model
-        self.stt_model = "stt-smean"
+        self.stt_model = "rayu-stt"
         self.fail_transcribe = fail_transcribe
         self.transcribe_calls: list[dict[str, Any]] = []
         self.synthesize_calls: list[dict[str, Any]] = []
