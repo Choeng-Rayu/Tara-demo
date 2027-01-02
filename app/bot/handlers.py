@@ -562,8 +562,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             except TelegramError as exc:
                 logger.warning("Could not send voice reply (%s); falling back to text.", exc)
 
-        reply_text = f'🎙️ "{transcript}"\n\n{reply.answer}'
-        await send_safe_reply(message, reply_text, sources=sources, reply_markup=markup)
+        await send_safe_reply(message, reply.answer, sources=sources, reply_markup=markup)
     except Exception:
         logger.exception(
             "Failed to process voice message for user %s in chat %s", user.id, chat.id

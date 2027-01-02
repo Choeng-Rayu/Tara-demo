@@ -465,11 +465,13 @@ async def test_handle_voice_sends_listening_then_replies_with_voice() -> None:
     assert len(message.voice_replies) == 1
     assert message.voice_replies[0]["parse_mode"] == handlers.ParseMode.HTML
     assert "Breakfast is served" in message.voice_replies[0]["caption"]
+    assert "What time is breakfast?" not in message.voice_replies[0]["caption"]
+    assert "🎙️" not in message.voice_replies[0]["caption"]
     assert message.status.deleted is True
     assert message.text_replies == []
 
 
-async def test_handle_voice_falls_back_to_quoted_text_when_tts_is_none() -> None:
+async def test_handle_voice_falls_back_to_text_without_transcript_when_tts_is_none() -> None:
     events: list[str] = []
     audio = _FakeAudioClient(events, speech=None)
     context, _, _ = _build_context(events, audio_client=audio)
@@ -478,9 +480,7 @@ async def test_handle_voice_falls_back_to_quoted_text_when_tts_is_none() -> None
     await handle_voice(update, context)
 
     assert message.voice_replies == []
-    assert len(message.text_replies) == 1
-    assert '🎙️ "What time is breakfast?"' in message.text_replies[0]
-    assert "Breakfast is served" in message.text_replies[0]
+    assert message.text_replies == ["Breakfast is served from 6:00 to 10:00."]
     assert message.status.deleted is True
 
 
@@ -635,7 +635,7 @@ async def test_handle_voice_checks_html_caption_length_not_raw_answer() -> None:
     assert len(message.text_replies) == 1
 
 
-async def test_handle_voice_falls_back_to_quoted_text_when_voice_forbidden() -> None:
+async def test_handle_voice_falls_back_to_text_without_transcript_when_voice_forbidden() -> None:
     events: list[str] = []
     context, _, _ = _build_context(events)
     update, message = _build_update(events)
@@ -644,10 +644,27 @@ async def test_handle_voice_falls_back_to_quoted_text_when_voice_forbidden() -> 
     await handle_voice(update, context)
 
     assert message.voice_replies == []
-    assert len(message.text_replies) == 1
-    assert '🎙️ "What time is breakfast?"' in message.text_replies[0]
-    assert "Breakfast is served" in message.text_replies[0]
+    assert message.text_replies == ["Breakfast is served from 6:00 to 10:00."]
     assert VOICE_ERROR_TEXT not in message.text_replies
+
+
+async def test_handle_voice_khmer_text_fallback_omits_garbled_transcript() -> None:
+    events: list[str] = []
+    transcript = "សួសស្រី… បុព្ទរួម… 2ង៉ៃ"
+    answer = (
+        "អាហារពេលព្រឹកបម្រើនៅភោជនីយដ្ឋាន Tong Tara "
+        "ពីម៉ោង 6:00 ដល់ម៉ោង 10:00 ជារៀងរាល់ថ្ងៃ។"
+    )
+    audio = _FakeAudioClient(events, transcript=transcript, speech=None)
+    rag = _FakeRagService(events, answer=answer)
+    context, _, _ = _build_context(events, audio_client=audio, rag_service=rag)
+    update, message = _build_update(events)
+
+    await handle_voice(update, context)
+
+    assert message.voice_replies == []
+    assert message.text_replies == [answer]
+    assert rag.calls == [(42, 99, transcript)]
 
 
 # ---------------------------------------------------------------------------
